@@ -13,6 +13,10 @@ export interface Env {
   // Local development only, e.g. "127.0.0.1:9099" and "127.0.0.1:8080".
   FIREBASE_AUTH_EMULATOR_HOST?: string;
   FIRESTORE_EMULATOR_HOST?: string;
+  /** e.g. "https://splitr-mcp.example.workers.dev": serve only this address. Optional. */
+  PUBLIC_ORIGIN?: string;
+  /** Workers Rate Limiting binding (wrangler.toml [[ratelimits]]). Optional. */
+  RATE_LIMITER?: RateLimit;
 }
 
 /** What each grant remembers about the person (encrypted by the OAuth library). */
@@ -71,7 +75,8 @@ export async function exchangeRefreshToken(env: AuthEnv, refreshToken: string, f
   }
   const data = await res.json() as { id_token: string; refresh_token: string; expires_in: string; user_id: string };
   const claims = decodeJwtPayload(data.id_token);
-  if (claims.aud !== env.FIREBASE_PROJECT_ID) {
+  if (claims.aud !== env.FIREBASE_PROJECT_ID
+    || (!env.FIREBASE_AUTH_EMULATOR_HOST && claims.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`)) {
     throw new FirebaseAuthError('This sign-in belongs to a different Firebase project.', true);
   }
   return {
