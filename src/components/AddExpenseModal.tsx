@@ -8,6 +8,7 @@ import type { Expense, SplitConfig, SplitMethod } from '../types';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
 import { ItemizedEditor } from './ItemizedEditor';
 import { newItem, type ChargeDraft, type ItemDraft } from './itemizedDrafts';
+import type { Prefill } from '../lib/prefill';
 
 interface Props {
   onClose: () => void;
@@ -18,6 +19,8 @@ interface Props {
   readOnly?: boolean;
   /** It's from before the last recorded payment: warn before changing it */
   settledBefore?: boolean;
+  /** Start a new expense with these fields filled in (from a link or a shared receipt) */
+  prefill?: Prefill;
 }
 
 const METHODS: { id: SplitMethod; label: string; hint: string }[] = [
@@ -114,7 +117,7 @@ function toConfig(d: Drafts, people: string[]): SplitConfig {
   }
 }
 
-export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false }) => {
+export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false, prefill }) => {
   const { addExpense, updateExpense, currentGroup } = useGroup();
   const { user } = useAuth();
   const currency = currentGroup?.currency ?? DEFAULT_CURRENCY;
@@ -124,8 +127,13 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
   const step = digits === 0 ? '1' : '0.01';
   const [init] = useState(() => initialDrafts(expense, users, digits));
 
-  const [description, setDescription] = useState(expense?.description ?? '');
-  const [amount, setAmount] = useState(expense ? expense.amount.toFixed(digits) : '');
+  const [description, setDescription] = useState(expense?.description ?? prefill?.description ?? '');
+  const [amount, setAmount] = useState(() => {
+    if (expense) return expense.amount.toFixed(digits);
+    // A prefilled amount the group's currency can't hold (paise in a whole-number currency) is left empty
+    const p = prefill?.amount;
+    return p !== undefined && (digits > 0 || Number.isInteger(Number(p))) ? p : '';
+  });
   const [paidBy, setPaidBy] = useState(expense?.paidBy ?? user?.uid ?? '');
   // Each method keeps its own inputs, so switching back and forth loses nothing
   const [method, setMethod] = useState<SplitMethod>(init.method);

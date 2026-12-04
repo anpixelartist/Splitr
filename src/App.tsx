@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Home } from './pages/Home';
 import { GroupDetails } from './pages/GroupDetails';
 import { LoginPage } from './pages/LoginPage';
+import { AddPicker } from './pages/AddPicker';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GroupProvider } from './context/GroupContext';
 import { ToastProvider } from './context/ToastContext';
@@ -23,6 +24,7 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
+            <Route path="/add" element={<RequireAuth><AddPicker /></RequireAuth>} />
             <Route path="/group/:id" element={<RequireAuth><GroupDetails /></RequireAuth>} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>

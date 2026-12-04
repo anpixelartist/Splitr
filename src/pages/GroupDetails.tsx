@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useGroup, DELETE_UNDO_MS } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
 import { ArrowLeft, Receipt, Share2, Plus, Crown, Trash2, CheckCircle2, MoreVertical, LogOut, ChevronDown, SearchX, UserPlus, Loader2 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useToast } from '../context/ToastContext';
 import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
 import { effectiveStatus, allowedActions, countsTowardBalances } from '../lib/payments';
+import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
 import type { Expense, PaymentStatus, SettlementRecord } from '../types';
 
 export const GroupDetails: React.FC = () => {
@@ -46,6 +47,9 @@ export const GroupDetails: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'expenses' | 'balances'>('expenses');
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // ?add=1&amount=…&desc=… (from /add or a shared receipt) opens Add Expense filled in
+  const [prefill, setPrefill] = useState<Prefill | undefined>(undefined);
   const [openExpense, setOpenExpense] = useState<Expense | null>(null);
   const [isSettleOpen, setIsSettleOpen] = useState(false);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
@@ -64,6 +68,20 @@ export const GroupDetails: React.FC = () => {
     if (id) setCurrentGroupId(id);
     return () => setCurrentGroupId(null);
   }, [id, setCurrentGroupId]);
+
+  useEffect(() => {
+    if (id && isMember) markGroupUsed(id);
+  }, [id, isMember]);
+
+  // Opened once, when the person can add to this group; the link is then
+  // cleaned so Back or a reload doesn't open the form again.
+  const wantsAdd = searchParams.get('add') === '1';
+  useEffect(() => {
+    if (!wantsAdd || !isMember || !currentGroup) return;
+    setPrefill(readPrefill(searchParams));
+    setIsAddExpenseOpen(true);
+    setSearchParams({}, { replace: true });
+  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams]);
 
   // getUsersInGroup is now synchronous — reads from group.memberNames, no Firestore
   const groupUsers = useMemo(() => getUsersInGroup(), [getUsersInGroup]);
@@ -837,8 +855,9 @@ export const GroupDetails: React.FC = () => {
 
       {isAddExpenseOpen && (
         <AddExpenseModal
-          onClose={() => setIsAddExpenseOpen(false)}
+          onClose={() => { setIsAddExpenseOpen(false); setPrefill(undefined); }}
           users={groupUsers}
+          prefill={prefill}
         />
       )}
 
