@@ -13,6 +13,7 @@ export type Group = {
   name: string;
   members: string[];                             // Firebase UIDs (users with the app)
   participants?: { id: string; name: string }[]; // Named participants (no app required)
+  participantIds?: string[];                     // Their ids, so firestore.rules know who the placeholders are
   createdBy?: string;                            // Firebase UID of the creator (admin by default)
   admins?: string[];                             // Firebase UIDs with admin privileges
   memberNames?: Record<string, string>;          // uid → display name cache (no Firestore read needed)

@@ -1,4 +1,5 @@
 import type { PaymentStatus, SettlementRecord } from '../types';
+import { isUnclaimedPlaceholder } from './claims';
 
 // Recorded payments need the receiver's OK before they change balances,
 // unless the receiver recorded it themselves or can't confirm (a name-only
@@ -9,8 +10,8 @@ import type { PaymentStatus, SettlementRecord } from '../types';
 export const AUTO_CONFIRM_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Status a new payment is saved with. */
-export const initialStatus = (recordedBy: string, to: string, memberUids: string[]): PaymentStatus =>
-  recordedBy === to || !memberUids.includes(to) ? 'confirmed' : 'pending';
+export const initialStatus = (recordedBy: string, to: string, group: Parameters<typeof isUnclaimedPlaceholder>[0]): PaymentStatus =>
+  recordedBy === to || isUnclaimedPlaceholder(group, to) ? 'confirmed' : 'pending';
 
 /** What a payment means right now, with auto-confirm applied. */
 export function effectiveStatus(r: SettlementRecord, now = Date.now()): PaymentStatus {

@@ -55,8 +55,44 @@ service cloud.firestore {
              .affectedKeys().hasOnly([request.auth.uid]);
     }
 
+    // Display names: a short string (a map or a huge value would break the
+    // group for everyone).
+    function validLabel(s, max) {
+      return s is string && s.size() <= max;
+    }
+
+    // My own entry in the new memberNames is a valid name.
+    function myNameValid() {
+      return validLabel(request.resource.data.memberNames[request.auth.uid], 100);
+    }
+
+    // A name-only participant's id. Groups list them in `participantIds`.
+    // Older groups don't have it yet (an admin's app adds it): there, anyone
+    // who never joined counts, never a member or someone who left.
+    function isPlaceholderId(g, id) {
+      return 'participantIds' in g
+        ? id in g.participantIds
+        : !(id in g.members) && !(id in g.get('memberNames', {}));
+    }
+
+    // Someone who belongs to the group: a member, someone who joined and
+    // left (memberNames keeps them), or a name-only participant.
+    function isKnownPerson(g, id) {
+      return id in g.members || id in g.get('memberNames', {}) || isPlaceholderId(g, id);
+    }
+
+    // A name-only participant nobody has claimed: nobody can confirm for them.
+    function isUnclaimedPlaceholder(g, id) {
+      return isPlaceholderId(g, id) && !(id in g.get('claims', {}));
+    }
+
+    // The one newly claimed id is a name-only participant
+    function claimKeyOk(keys) {
+      return keys.size() == 1 && isPlaceholderId(resource.data, keys[0]);
+    }
+
     // Claiming a name-only placeholder ("that's me"): exactly one new entry,
-    // pointing at me, for an id that isn't a member, and I hold no claim yet.
+    // pointing at me, for a placeholder id, and I hold no claim yet.
     // Removing or reassigning claims is admin-only (admin path below).
     function claimOk() {
       let before = resource.data.get('claims', {});
@@ -69,10 +105,12 @@ service cloud.firestore {
           && !(request.auth.uid in before.values())
           // with no earlier claim of mine, the one new value must be me
           && after.values().removeAll(before.values()) == [request.auth.uid]
-          && !d.addedKeys().hasAny(resource.data.members));
+          && !d.addedKeys().hasAny(resource.data.members)
+          && claimKeyOk(after.keys().removeAll(before.keys())));
     }
 
-    // The receiver is a name-only member nobody has claimed: nobody can confirm.
+    // The receiver can't confirm (not a member, nobody claimed them). Used
+    // only for cancelling, which is always safe to allow.
     function receiverCantConfirm(g, to) {
       return !(to in g.members) && !(to in g.get('claims', {}));
     }
@@ -153,22 +191,30 @@ service cloud.firestore {
       allow create: if signedIn()
         && gid.size() >= 4 && gid.size() <= 12
         && request.resource.data.keys().hasOnly(
-             ['id', 'name', 'members', 'participants', 'createdBy', 'admins', 'memberNames', 'createdAt', 'currency'])
+             ['id', 'name', 'members', 'participants', 'participantIds', 'createdBy', 'admins', 'memberNames', 'createdAt', 'currency'])
         && request.resource.data.get('currency', 'USD').matches('^[A-Z]{3}$')
         && validName(request.resource.data.name, 100)
         && request.resource.data.members == [request.auth.uid]
         && request.resource.data.admins == [request.auth.uid]
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.get('participants', []).size() <= 50;
+        && request.resource.data.get('memberNames', {}).keys().hasOnly([request.auth.uid])
+        && request.resource.data.get('participants', []).size() <= 50
+        // One id per participant, so the rules know who the placeholders are
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() == request.resource.data.get('participants', []).size();
 
       allow update: if signedIn() && (
-        // Admins: rename, manage admins/members/participants.
+        // Admins: rename, manage admins and participants, remove members.
+        // Never add anyone: people join themselves, with the code.
         (isAdminOf(resource.data)
-          && changedKeys().hasOnly(['name', 'admins', 'members', 'participants', 'memberNames', 'claims'])
+          && changedKeys().hasOnly(['name', 'admins', 'members', 'participants', 'participantIds', 'memberNames', 'claims'])
           && validName(request.resource.data.name, 100)
           && request.resource.data.admins.size() > 0
           && request.resource.data.members.hasAll(request.resource.data.admins)
-          && request.resource.data.get('participants', []).size() <= 50)
+          && resource.data.members.hasAll(request.resource.data.members)
+          && request.resource.data.get('participants', []).size() <= 50
+          && request.resource.data.get('participantIds', []).size() <= 50
+          && request.resource.data.get('memberNames', {}).size() <= 200)
 
         // Joining with the code: add only myself (my display name, and
         // optionally my claim on a placeholder).
@@ -178,10 +224,13 @@ service cloud.firestore {
           && request.resource.data.members.hasAll(resource.data.members)
           && request.auth.uid in request.resource.data.members
           && request.resource.data.members.size() == resource.data.members.size() + 1
-          && onlyMyNameChanged())
+          && onlyMyNameChanged()
+          && myNameValid())
 
-        // Leaving (non-admin): remove only myself.
+        // Leaving (non-admin): remove only myself. Admins leave through the
+        // admin path, which hands the role on.
         || (isMemberOf(resource.data)
+          && !(request.auth.uid in adminsOf(resource.data))
           && changedKeys().hasOnly(['members'])
           && request.resource.data.members.toSet()
                == resource.data.members.toSet().difference([request.auth.uid].toSet()))
@@ -194,7 +243,8 @@ service cloud.firestore {
         // Any member: update my own display name.
         || (isMemberOf(resource.data)
           && changedKeys().hasOnly(['memberNames'])
-          && onlyMyNameChanged())
+          && onlyMyNameChanged()
+          && myNameValid())
       );
 
       allow delete: if canPurge(resource.data);
@@ -228,16 +278,19 @@ service cloud.firestore {
       // ── Settlement payments ───────────────────────────────────────────────
       // A payment counts once the receiver confirms it. It is confirmed from
       // the start only when the receiver records it, or the receiver is a
-      // name-only member who can't confirm. Same logic: src/lib/payments.ts.
+      // name-only participant nobody has claimed. Both people must belong to
+      // the group. Same logic: src/lib/payments.ts.
       match /settlements/{settlementId} {
         allow read: if isMemberOf(groupAt(gid));
 
         allow create: if isMemberOf(groupAt(gid))
           && hasExactly(['id', 'groupId', 'from', 'to', 'amount', 'recordedBy', 'createdAt', 'status', 'recordedAt'])
           && request.resource.data.recordedAt == request.time
+          && isKnownPerson(groupAt(gid), request.resource.data.from)
+          && isKnownPerson(groupAt(gid), request.resource.data.to)
           && request.resource.data.status == (
                (request.resource.data.to == request.auth.uid
-                 || receiverCantConfirm(groupAt(gid), request.resource.data.to))
+                 || isUnclaimedPlaceholder(groupAt(gid), request.resource.data.to))
                ? 'confirmed' : 'pending')
           && request.resource.data.id == settlementId
           && request.resource.data.groupId == gid
