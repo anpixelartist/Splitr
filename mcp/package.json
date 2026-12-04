@@ -11,7 +11,7 @@
     "test:integration": "../node_modules/.bin/firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-splitr \"TZ=UTC vitest run test/integration\""
   },
   "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.2.4",
+    "@cloudflare/workers-oauth-provider": "^1.4.0",
     "@modelcontextprotocol/server": "^2.3.1",
     "zod": "^4.6.7"
   },
