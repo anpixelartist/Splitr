@@ -31,6 +31,10 @@ export default defineConfig(({ mode }) => {
           theme_color: '#f2f2f7',
           background_color: '#f2f2f7',
           display: 'standalone',
+          // Long-press the app icon → Add expense
+          shortcuts: [
+            { name: 'Add expense', short_name: 'Add', url: '/add', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+          ],
           // Share → Splitr from UPI apps. BHIM labels its PNG application/octet-stream;
           // the service worker checks the bytes, whatever the label says.
           ...(shareOn ? {
