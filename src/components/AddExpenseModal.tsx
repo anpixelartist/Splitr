@@ -18,6 +18,8 @@ interface Props {
   readOnly?: boolean;
   /** It's from before the last recorded payment: warn before changing it */
   settledBefore?: boolean;
+  /** Offered for an existing expense when this person may delete it */
+  onDelete?: () => void;
 }
 
 const METHODS: { id: SplitMethod; label: string; hint: string }[] = [
@@ -114,7 +116,7 @@ function toConfig(d: Drafts, people: string[]): SplitConfig {
   }
 }
 
-export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false }) => {
+export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false, onDelete }) => {
   const { addExpense, updateExpense, currentGroup } = useGroup();
   const { user } = useAuth();
   const currency = currentGroup?.currency ?? DEFAULT_CURRENCY;
@@ -488,6 +490,16 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
               expense ? 'Save changes' : 'Save Expense'
             )}
           </button>
+          )}
+          {expense && onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={saving}
+              className="mt-2 w-full py-2.5 rounded-xl text-[0.9375rem] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 transition-colors disabled:opacity-50"
+            >
+              Delete expense
+            </button>
           )}
         </div>
       </div>

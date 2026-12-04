@@ -1,84 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
+import { useLongPress } from './useLongPress';
 import { MoreHorizontal, Pin } from 'lucide-react';
 import type { Group } from '../types';
 import { badgeText } from '../lib/activity';
-
-// Apple's system colours, picked per group so each keeps its own icon colour
-const GROUP_TINTS = ['bg-[#0A84FF]', 'bg-[#30B0C7]', 'bg-[#34C759]', 'bg-[#FF9F0A]', 'bg-[#FF375F]', 'bg-[#BF5AF2]', 'bg-[#5E5CE6]'];
-const tintFor = (id: string) => GROUP_TINTS[[...id].reduce((h, c) => h + c.charCodeAt(0), 0) % GROUP_TINTS.length];
+import { tintFor, initialOf } from '../lib/tint';
 
 export const GroupAvatar: React.FC<{ group: Pick<Group, 'id' | 'name'>; size?: 'md' | 'lg' }> = ({ group, size = 'lg' }) => (
   <div
     aria-hidden="true"
     className={`${tintFor(group.id)} ${size === 'lg' ? 'w-12 h-12 text-lg rounded-[0.9rem]' : 'w-10 h-10 text-base rounded-xl'} flex items-center justify-center text-white font-semibold shrink-0`}
   >
-    {[...group.name.trim()][0]?.toUpperCase() ?? '?'}
+    {initialOf(group.name)}
   </div>
 );
-
-const LONG_PRESS_MS = 450;
-const MOVE_TOLERANCE_PX = 10;
-
-/**
- * Press and hold (touch), right-click, or the context-menu key open the
- * group's actions; a plain tap opens the group. The tap that ends a long
- * press is swallowed so the group doesn't open underneath the sheet.
- */
-function useLongPress(onLongPress: () => void) {
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const start = useRef<{ x: number; y: number } | null>(null);
-  // When the last long press fired: only a click right after it is swallowed,
-  // so a later Enter or click (right-click opens no click) is never lost
-  const firedAt = useRef(0);
-  const fire = () => {
-    firedAt.current = Date.now();
-    navigator.vibrate?.(10);
-    onLongPress();
-  };
-
-  const cancel = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    start.current = null;
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  return {
-    /** True (once) when this click ends a long press and should be ignored */
-    consumeLongPress: () => {
-      const was = Date.now() - firedAt.current < 1000;
-      firedAt.current = 0;
-      return was;
-    },
-    handlers: {
-      onPointerDown: (e: React.PointerEvent) => {
-        firedAt.current = 0;
-        if (e.pointerType === 'mouse') return; // mice right-click instead
-        start.current = { x: e.clientX, y: e.clientY };
-        clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
-          timer.current = undefined;
-          start.current = null;
-          fire();
-        }, LONG_PRESS_MS);
-      },
-      onPointerMove: (e: React.PointerEvent) => {
-        const s = start.current;
-        if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > MOVE_TOLERANCE_PX) cancel(); // scrolling
-      },
-      onPointerUp: cancel,
-      onPointerCancel: cancel,
-      onPointerLeave: cancel,
-      onContextMenu: (e: React.MouseEvent) => {
-        // Android fires this on long press too: one sheet, whichever comes first
-        e.preventDefault();
-        if (Date.now() - firedAt.current < 1000) return;
-        cancel();
-        fire();
-      },
-    },
-  };
-}
 
 type Props = {
   group: Group;
