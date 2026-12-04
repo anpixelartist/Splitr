@@ -22,7 +22,7 @@ const register = (tool: 'confirm_payment' | 'reject_payment', status: Extract<Pa
         group: groupInput,
         payment_id: z.string().min(1).describe('The payment id shown by list_pending_payments.'),
       }),
-      annotations: confirm ? WRITES : { ...WRITES, destructiveHint: true },
+      annotations: WRITES,
     }, ({ group: query, payment_id }) => run(async () => {
       const group = pickGroup(await session.groups(), query);
       const data = await session.groupData(group);
