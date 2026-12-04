@@ -3,6 +3,7 @@ import { X, Pencil, Check, Trash2, Plus, UserCircle, LogOut, Monitor, Sun, Moon,
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getThemePref, setThemePref, type ThemePref } from '../lib/theme';
+import { normaliseUpiId } from '../lib/upi';
 
 const THEME_OPTIONS = [
   { value: 'system', label: 'System', Icon: Monitor },
@@ -15,7 +16,7 @@ interface Props {
 }
 
 export const ProfileModal: React.FC<Props> = ({ onClose }) => {
-  const { userName, updateUserName, contacts, addContact, updateContact, removeContact, signInWithGoogle, signOut, isGoogleUser, isLocalOnly, user, authError, clearAuthError } = useAuth();
+  const { userName, updateUserName, upiId, updateUpiId, contacts, addContact, updateContact, removeContact, signInWithGoogle, signOut, isGoogleUser, isLocalOnly, user, authError, clearAuthError } = useAuth();
 
   // Name editing
   const [editingName, setEditingName] = useState(false);
@@ -24,6 +25,17 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
 
   const { showToast } = useToast();
   const [themePref, setThemePrefState] = useState<ThemePref>(getThemePref);
+  const [draftUpi, setDraftUpi] = useState(upiId ?? '');
+  const upiChanged = draftUpi.trim().toLowerCase() !== (upiId ?? '');
+  const upiValid = draftUpi.trim() === '' || !!normaliseUpiId(draftUpi);
+  const saveUpi = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!upiValid) return;
+    const next = draftUpi.trim() === '' ? '' : normaliseUpiId(draftUpi)!;
+    updateUpiId(next);
+    setDraftUpi(next);
+    showToast(next ? 'UPI ID saved' : 'UPI ID removed');
+  };
 
   // Contacts
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -157,6 +169,37 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
               ))}
             </div>
           </section>
+
+          {/* ── UPI ID for Pay & split (signed-in only: guests have no shared groups) ── */}
+          {!isLocalOnly && upiId !== null && (
+            <section>
+              <h3 className="font-semibold text-gray-700 mb-1">Your UPI ID</h3>
+              <p className="text-sm text-gray-500 mb-3">Optional. People in your groups can then pay you from Splitr. Only they can see it.</p>
+              <form onSubmit={saveUpi} className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  placeholder="name@okbank"
+                  aria-label="Your UPI ID"
+                  aria-invalid={!upiValid}
+                  value={draftUpi}
+                  onChange={e => setDraftUpi(e.target.value)}
+                  className={`flex-1 min-w-0 border rounded-xl px-4 py-2.5 outline-none focus:ring-2 focus:ring-blue-500 ${upiValid ? 'border-gray-300' : 'border-red-400'}`}
+                />
+                <button
+                  type="submit"
+                  disabled={!upiChanged || !upiValid}
+                  className="px-4 rounded-xl bg-blue-600 text-white font-semibold disabled:opacity-40"
+                >
+                  {draftUpi.trim() === '' && upiId ? 'Remove' : 'Save'}
+                </button>
+              </form>
+              {!upiValid && <p className="text-sm text-red-600 mt-1.5">That doesn’t look like a UPI ID (like name@okbank).</p>}
+            </section>
+          )}
 
           {/* ── Account / Auth ── */}
           <section>

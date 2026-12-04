@@ -1,7 +1,7 @@
 // All samples here are MADE UP. They copy each app's labels and layout, never a
 // real receipt: this repo is public. Names, amounts and references are invented.
 import { describe, it, expect } from 'vitest';
-import { parseReceipt, findRupeeAmount, findUpiRef, findDate, cleanAmount, cleanPayee, detectApp, hashRef } from './index';
+import { parseReceipt, findRupeeAmount, findMisreadRupee, findUpiRef, findDate, cleanAmount, cleanPayee, detectApp, hashRef } from './index';
 
 const SHARED = new Date(2026, 11, 5, 12, 0); // 5 Dec 2026
 
@@ -126,6 +126,42 @@ describe('findRupeeAmount', () => {
     expect(findRupeeAmount('₹0')).toBeUndefined();
     expect(findRupeeAmount('₹1.234')).toBeUndefined();
     expect(findRupeeAmount('You paid ₹200.')).toBe('200');
+  });
+});
+
+describe('findMisreadRupee (OCR lost the ₹ sign)', () => {
+  // Real Tesseract output for a made-up dark PhonePe-style receipt
+  const OCR = 'Paid to\n\nAsha Tea Stall\n\n3500\n\nTransfer Details\nUTR: 600000000001\nDebited from\nXXXXXXXX1234 500\n';
+
+  it('takes N when "N" and a misread "₹N" both appear', () => {
+    expect(findMisreadRupee(OCR)).toBe('500');
+    expect(findMisreadRupee('%931.00\nPaid 931.00')).toBe('931');
+    expect(findMisreadRupee('23500\n3500')).toBe('3500');
+  });
+
+  it('never trusts a single sighting', () => {
+    expect(findMisreadRupee('3500')).toBeUndefined();
+    expect(findMisreadRupee('Paid to\nShop\n2500\nUTR: 600000000001')).toBeUndefined();
+  });
+
+  it('ignores figures in times and dates', () => {
+    expect(findMisreadRupee('10:37 pm\n7 items')).toBeUndefined();
+    expect(findMisreadRupee('22nd Nov 26, 08:33 pm\n6')).toBeUndefined();
+    expect(findMisreadRupee('December 23 at 9:16 PM\n3')).toBeUndefined();
+  });
+
+  it('gives up when more than one amount qualifies', () => {
+    expect(findMisreadRupee('3500\n500\n2120\n120')).toBeUndefined();
+  });
+
+  it('ignores digits inside longer numbers and references', () => {
+    expect(findMisreadRupee('XXXXXXXX1234\n234')).toBeUndefined();
+    expect(findMisreadRupee('600000000001\n00000000001')).toBeUndefined();
+  });
+
+  it('is used by parseReceipt only when no ₹ was read', () => {
+    expect(parseReceipt({ ocrText: `PhonePe\n${OCR}` }).amount).toBe('500');
+    expect(parseReceipt({ ocrText: `PhonePe\n₹500\n${OCR}` }).amount).toBe('500');
   });
 });
 

@@ -9,7 +9,7 @@ export const me: Props = { uid: 'u1', refreshToken: 'rt-u1', name: 'Asha' };
 // Goa Trip (INR): me (u1), Priya (u2), Amit (u3, who claimed the placeholder
 // p2 "Amit"), and Rahul (p1, a name-only participant nobody claimed).
 //   Dinner ₹1,200 paid by me, split 4 ways (₹300 each; p2 → Amit)
-//   Taxi   ₹400 paid by Priya, split me/Priya
+//   Taxi   ₹400 paid by Priya, split me/Priya (from a shared PhonePe receipt)
 //   Rahul paid me ₹300 (an older record without status: confirmed)
 //   Priya says she paid me ₹500 yesterday (pending: doesn't count yet)
 //   Amit paid Priya ₹100 eight days ago (pending, auto-confirmed after 7 days)
@@ -34,6 +34,8 @@ export const docs = {
     id: 'e2', groupId: 'GOA111', description: 'Taxi', amount: 400, paidBy: 'u2',
     splits: [{ userId: 'u1', amount: 200 }, { userId: 'u2', amount: 200 }],
     createdBy: 'u2', createdAt: '2026-10-21T10:00:00.000Z',
+    // Added by sharing a UPI receipt (made-up hash)
+    source: { kind: 'upi', app: 'phonepe', refHash: 'f'.repeat(64) },
   },
   'groups/GOA111/settlements/s1': {
     id: 's1', groupId: 'GOA111', from: 'p1', to: 'u1', amount: 300, recordedBy: 'u1', createdAt: '2026-10-22T00:00:00.000Z',
