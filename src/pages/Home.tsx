@@ -41,7 +41,8 @@ const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 );
 
 export const Home: React.FC = () => {
-  const { user, userName, contacts, addContact, isLocalOnly, authError, clearAuthError } = useAuth();
+  const { user, userName, photoURL, contacts, addContact, isLocalOnly, authError, clearAuthError } = useAuth();
+  const [photoFailed, setPhotoFailed] = useState(false);
   const { groups, createGroup, loading } = useGroup();
   const { pinned, seen, togglePin, markSeen } = usePrefs();
   const navigate = useNavigate();
@@ -137,9 +138,21 @@ export const Home: React.FC = () => {
             aria-label="Profile & contacts"
           >
             <span className="text-sm font-medium text-gray-600 hidden sm:block">{userName}</span>
-            <span className="w-9 h-9 bg-gradient-to-b from-gray-300 to-gray-400 text-white rounded-full flex items-center justify-center font-semibold text-sm select-none">
-              {userName.charAt(0).toUpperCase()}
-            </span>
+            {photoURL && !photoFailed ? (
+              <img
+                src={photoURL}
+                alt=""
+                width={36}
+                height={36}
+                className="w-9 h-9 rounded-full object-cover bg-gray-200"
+                referrerPolicy="no-referrer"
+                onError={() => setPhotoFailed(true)}
+              />
+            ) : (
+              <span className="w-9 h-9 bg-gradient-to-b from-gray-300 to-gray-400 text-white rounded-full flex items-center justify-center font-semibold text-sm select-none">
+                {userName.charAt(0).toUpperCase()}
+              </span>
+            )}
           </button>
         </div>
 

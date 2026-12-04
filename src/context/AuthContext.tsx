@@ -7,6 +7,7 @@ import {
   signOut as firebaseSignOut,
   type User, type AuthError,
 } from 'firebase/auth';
+import { smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { doc, setDoc, getDoc, deleteField } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
@@ -24,6 +25,8 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   isGoogleUser: boolean;
+  /** Small Google profile picture (lib/avatar.ts), or null for guests */
+  photoURL: string | null;
   /** true when running without Firebase: data never leaves this browser */
   isLocalOnly: boolean;
   updateUserName: (name: string) => Promise<void>;
@@ -46,7 +49,7 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType>({
-  user: null, loading: true, isGoogleUser: false, isLocalOnly: !isFirebaseConfigured,
+  user: null, loading: true, isGoogleUser: false, photoURL: null, isLocalOnly: !isFirebaseConfigured,
   updateUserName: async () => {},
   userName: '', hasDefaultName: false, contacts: [],
   addContact: async () => ({ id: '', name: '' }),
@@ -131,6 +134,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [, setAuthTick] = useState(0);
 
   const isGoogleUser = !!(user && !user.isAnonymous && user.providerData?.length > 0);
+  // Like the name, a linked guest account only has the photo on the Google entry
+  const photoURL = isGoogleUser
+    ? smallPhotoUrl(user!.photoURL || user!.providerData.find(p => p.providerId === GoogleAuthProvider.PROVIDER_ID)?.photoURL)
+    : null;
 
   // ── Load user profile from Firestore (or localStorage fallback) ────────────
   const loadProfile = async (u: User) => {
@@ -372,7 +379,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider value={{
-      user, loading, isGoogleUser, isLocalOnly: !isFirebaseConfigured,
+      user, loading, isGoogleUser, photoURL, isLocalOnly: !isFirebaseConfigured,
       updateUserName, userName, hasDefaultName: !!user && isDefaultName(userName),
       contacts, addContact, updateContact, removeContact,
       upiId, updateUpiId,

@@ -16,7 +16,8 @@ interface Props {
 }
 
 export const ProfileModal: React.FC<Props> = ({ onClose }) => {
-  const { userName, updateUserName, upiId, updateUpiId, contacts, addContact, updateContact, removeContact, signInWithGoogle, signOut, isGoogleUser, isLocalOnly, user, authError, clearAuthError } = useAuth();
+  const { userName, updateUserName, upiId, updateUpiId, contacts, addContact, updateContact, removeContact, signInWithGoogle, signOut, isGoogleUser, isLocalOnly, user, authError, clearAuthError, photoURL } = useAuth();
+  const [photoFailed, setPhotoFailed] = useState(false);
 
   // Name editing
   const [editingName, setEditingName] = useState(false);
@@ -206,8 +207,16 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
             <h3 className="font-semibold text-gray-700 mb-3">Account</h3>
             {isGoogleUser ? (
               <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 flex items-center gap-3">
-                {user?.photoURL ? (
-                  <img src={user.photoURL} alt="" className="w-10 h-10 rounded-full shrink-0" referrerPolicy="no-referrer" />
+                {photoURL && !photoFailed ? (
+                  <img
+                    src={photoURL}
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="w-10 h-10 rounded-full object-cover shrink-0 bg-blue-100"
+                    referrerPolicy="no-referrer"
+                    onError={() => setPhotoFailed(true)}
+                  />
                 ) : (
                   <div className="w-10 h-10 rounded-full bg-blue-200 flex items-center justify-center shrink-0">
                     <UserCircle className="w-6 h-6 text-blue-600 dark:text-blue-400" />
