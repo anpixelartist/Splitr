@@ -2,8 +2,19 @@ name: CI
 
 on:
   pull_request:
+    # Docs-only changes don't need the app tested
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
   # Pushes to main run this through deploy.yml, which deploys only if it passes
   workflow_call:
+
+# A new push to a pull request cancels its older, unfinished run. Deploys
+# (workflow_call from deploy.yml) are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: the jobs only need to read the code
 permissions:
