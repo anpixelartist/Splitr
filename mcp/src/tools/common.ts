@@ -1,5 +1,5 @@
 import type { McpServer, CallToolResult } from '@modelcontextprotocol/server';
-import { FirestoreError } from '../firestore';
+import { FirestoreError, type Firestore } from '../firestore';
 import { FirebaseAuthError } from '../token';
 import { UserFacingError } from '../group';
 import type { Session } from '../session';
@@ -40,3 +40,22 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 
 /** Tools that save something: the assistant should check with the user first. */
 export const WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+
+/**
+ * After adding an expense or payment: bump the group's activity counter, as
+ * the app does, so other members see an unread badge (src/lib/activity.ts).
+ * Best effort: what was added is already saved, so a failure is ignored.
+ */
+export async function bumpActivity(db: Firestore, groupId: string, uid: string, kind: 'expense' | 'payment') {
+  try {
+    await db.commit([{
+      path: `groups/${groupId}`,
+      data: { activity: { by: uid, kind } },
+      updateFields: ['activity.by', 'activity.kind'],
+      serverTime: ['activity.at'],
+      increment: { 'activity.n': 1 },
+    }]);
+  } catch (err) {
+    console.warn('[splitr-mcp] could not update group activity', err);
+  }
+}

@@ -7,7 +7,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query,
+  arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, query,
   serverTimestamp, setDoc, updateDoc, where, writeBatch, type Firestore,
 } from 'firebase/firestore';
 
@@ -183,6 +183,44 @@ describe('groups', () => {
       await setDoc(doc(ctx.firestore(), 'groups', 'SOLO23'), { ...baseGroup, id: 'SOLO23', members: ['bob'], admins: ['alice'] });
     });
     await assertSucceeds(deleteDoc(doc(as('bob'), 'groups', 'SOLO23')));
+  });
+});
+
+describe('group activity (unread badges)', () => {
+  // What the app writes after adding an expense or payment
+  const bump = (uid: string, step = 1, kind = 'expense') => ({
+    'activity.n': increment(step), 'activity.at': serverTimestamp(), 'activity.by': uid, 'activity.kind': kind,
+  });
+
+  it('lets a member bump the counter as themselves', async () => {
+    await assertSucceeds(updateDoc(doc(as('bob'), 'groups', GID), bump('bob')));
+    await assertSucceeds(updateDoc(doc(as('alice'), 'groups', GID), bump('alice', 3, 'payment')));
+  });
+
+  it('does not let outsiders bump it, even with the code', async () => {
+    await assertFails(updateDoc(doc(as('mallory'), 'groups', GID), bump('mallory')));
+    await assertFails(updateDoc(doc(anon(), 'groups', GID), bump('mallory')));
+  });
+
+  it('stamps the real author and the server time', async () => {
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), bump('alice')));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { ...bump('bob'), 'activity.at': 123 }));
+  });
+
+  it('only moves forward, by at most 50, and only for known kinds', async () => {
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), bump('bob', 0)));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), bump('bob', -1)));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), bump('bob', 51)));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), bump('bob', 1.5)));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), bump('bob', 1, 'chat')));
+    await assertSucceeds(updateDoc(doc(as('bob'), 'groups', GID), bump('bob', 50)));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { ...bump('bob'), 'activity.n': 1 })); // back from 50
+  });
+
+  it('carries no expense details and changes nothing else', async () => {
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { ...bump('bob'), 'activity.text': 'Dinner ₹3,200' }));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { ...bump('bob'), name: 'Renamed' }));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { activity: 'x' }));
   });
 });
 

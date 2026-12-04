@@ -20,6 +20,20 @@ export type Group = {
   claims?: Record<string, string>;
   currency?: string;                             // ISO 4217 code, chosen at creation (older groups: USD)               // participant id → uid of the member who said "that's me"
   createdAt: string;
+  activity?: GroupActivity;                      // latest expense/payment, for unread badges (lib/activity.ts)
+};
+
+/**
+ * What last happened in a group, kept on the group doc so the home screen can
+ * show unread badges without reading every group's expenses. Only a counter,
+ * who and when: anyone with the invite code can read the group doc, while
+ * expenses are for members only, so no description or amount goes here.
+ */
+export type GroupActivity = {
+  n: number;                    // count of expenses + payments added since tracking began
+  at: number;                   // ms, server time of the latest one
+  by: string;                   // uid of whoever added it
+  kind: 'expense' | 'payment';
 };
 
 export type Split = {

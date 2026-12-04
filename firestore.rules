@@ -3,8 +3,8 @@ rules_version = '2';
 // Splitr security rules
 //
 // Data layout:
-//   users/{uid}                          own profile + contacts
-//   groups/{gid}                         members[], admins[], memberNames{}, participants[]
+//   users/{uid}                          own profile, contacts, pinned groups, seen activity
+//   groups/{gid}                         members[], admins[], memberNames{}, participants[], activity{}
 //   groups/{gid}/expenses/{id}
 //   groups/{gid}/settlements/{id}
 //
@@ -53,6 +53,24 @@ service cloud.firestore {
         || request.resource.data.memberNames
              .diff(resource.data.get('memberNames', {}))
              .affectedKeys().hasOnly([request.auth.uid]);
+    }
+
+    // The group's activity counter moves forward by 1..50, stamped with me
+    // and the server's time. Only these four fields: anyone with the code can
+    // read the group doc, so no expense details may go here.
+    function activityBumpOk() {
+      let a = request.resource.data.activity;
+      let before = resource.data.get('activity', {});
+      let was = before.get('n', 0) is int ? before.get('n', 0) : 0;
+      return a is map
+        && a.keys().hasOnly(['n', 'at', 'by', 'kind'])
+        && a.keys().hasAll(['n', 'at', 'by', 'kind'])
+        && a.n is int
+        && a.n > was
+        && a.n <= was + 50
+        && a.by == request.auth.uid
+        && a.at == request.time
+        && a.kind in ['expense', 'payment'];
     }
 
     // Display names: a short string (a map or a huge value would break the
@@ -245,6 +263,11 @@ service cloud.firestore {
           && changedKeys().hasOnly(['memberNames'])
           && onlyMyNameChanged()
           && myNameValid())
+
+        // Any member: "I added something" (unread badges, src/lib/activity.ts).
+        || (isMemberOf(resource.data)
+          && changedKeys().hasOnly(['activity'])
+          && activityBumpOk())
       );
 
       allow delete: if canPurge(resource.data);

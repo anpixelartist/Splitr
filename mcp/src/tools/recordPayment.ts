@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SettlementRecord } from '../../../src/types';
 import { initialStatus } from '../../../src/lib/payments';
 import { UserFacingError, currencyOf, digitsOf, moneyIn, namer, peopleIn, pickGroup, pickPerson, summarize } from '../group';
-import { WRITES, run, type RegisterTool } from './common';
+import { WRITES, run, bumpActivity, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
 
 // Records a payment the way the app's Settle up screen does (recordSettlements
@@ -67,6 +67,7 @@ export const registerRecordPayment: RegisterTool = (server, { session, now = Dat
     await db.commit([{
       path: `groups/${group.id}/settlements/${record.id}`, data: record, mustNotExist: true, serverTime: ['recordedAt'],
     }]);
+    await bumpActivity(db, group.id, session.uid, 'payment');
 
     const status = record.status === 'pending'
       ? `It's pending: it counts once ${name(to.id)} confirms it in Splitr (or automatically after 7 days unless they reject it).`

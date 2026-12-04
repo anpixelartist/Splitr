@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Expense } from '../../../src/types';
 import { splitEqually, validateExpense } from '../../../src/lib/settlement';
 import { UserFacingError, currencyOf, digitsOf, moneyIn, peopleIn, pickGroup, pickPerson } from '../group';
-import { WRITES, run, type RegisterTool } from './common';
+import { WRITES, run, bumpActivity, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
 
 // Saves an expense exactly as the app's addExpense does (GroupContext.tsx):
@@ -67,6 +67,7 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
     };
     const db = await session.db();
     await db.commit([{ path: `groups/${group.id}/expenses/${expense.id}`, data: expense, mustNotExist: true }]);
+    await bumpActivity(db, group.id, session.uid, 'expense');
 
     const money = moneyIn(group);
     const name = (id: string) => (id === session.uid ? 'you' : people.find(p => p.id === id)!.name);
