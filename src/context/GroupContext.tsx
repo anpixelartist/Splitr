@@ -10,7 +10,8 @@ import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { calculateBalances, isSettled, validateExpense } from '../lib/settlement';
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
-import { initialStatus, countsTowardBalances } from '../lib/payments';
+import { initialStatus } from '../lib/payments';
+import { ledger } from '../lib/ledger';
 import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -745,8 +746,8 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const leaveGroup = async (): Promise<boolean> => {
     if (!currentGroup || !uid) return false;
-    const counted = resolved.settlements.filter(r => countsTowardBalances(r));
-    const myBalance = calculateBalances(resolved.expenses, counted)[uid]?.netBalance ?? 0;
+    const counted = ledger(currentGroup, resolved.expenses, resolved.settlements);
+    const myBalance = calculateBalances(counted.expenses, counted.payments)[uid]?.netBalance ?? 0;
     if (!isSettled(myBalance)) return false;
 
     const gid = currentGroup.id;

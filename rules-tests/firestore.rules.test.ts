@@ -455,3 +455,26 @@ describe('only people in the group', () => {
     await assertSucceeds(updateDoc(doc(as('alice'), 'groups', GID), { members: ['bob'], admins: ['bob'] }));
   });
 });
+
+describe('expense payer and group codes', () => {
+  it('refuses an expense paid by someone outside the group', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await updateDoc(doc(ctx.firestore(), 'groups', GID), { participantIds: ['p1'] });
+    });
+    await assertFails(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'x1'), { ...expense('x1', 'bob'), paidBy: 'ghost' }));
+    await assertSucceeds(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'x2'), { ...expense('x2', 'bob'), paidBy: 'p1' }));
+    await assertFails(updateDoc(doc(as('alice'), 'groups', GID, 'expenses', 'e1'),
+      { paidBy: 'ghost', editedBy: 'alice', editedAt: serverTimestamp() }));
+  });
+
+  it('only creates groups whose code uses the app\'s alphabet', async () => {
+    const g = (id: string) => ({
+      id, name: 'G', members: ['carl'], admins: ['carl'], createdBy: 'carl',
+      memberNames: { carl: 'Carl' }, participants: [], participantIds: [], createdAt: '',
+    });
+    await assertSucceeds(setDoc(doc(as('carl'), 'groups', 'ABC234XY'), g('ABC234XY')));
+    await assertFails(setDoc(doc(as('carl'), 'groups', 'AB#?Z2'), g('AB#?Z2')));
+    await assertFails(setDoc(doc(as('carl'), 'groups', 'ABCD'), g('ABCD')));
+    await assertFails(setDoc(doc(as('carl'), 'groups', 'ABCOL1'), g('ABCOL1')));
+  });
+});

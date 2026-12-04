@@ -21,7 +21,7 @@ export const registerGroupSummary: RegisterTool = (server, { session, now = Date
     const group = pickGroup(await session.groups(), query);
     const data = await session.groupData(group);
     const myName = await session.myName();
-    const { balances, plan, pending } = summarize(data, now());
+    const { balances, plan, pending, expenses, ignored } = summarize(data, now());
     const money = moneyIn(group);
     const name = namer(group, session.uid);
     const admins = adminsOf(group);
@@ -48,14 +48,17 @@ export const registerGroupSummary: RegisterTool = (server, { session, now = Date
       return `- ${label}: ${verb} ${money(Math.abs(n))}`;
     };
 
-    const spent = data.expenses.reduce((sum, e) => sum + e.amount, 0);
-    const myShare = data.expenses.reduce(
+    const spent = expenses.reduce((sum, e) => sum + e.amount, 0);
+    const myShare = expenses.reduce(
       (sum, e) => sum + (e.splits.find(s => resolveId(group.claims, s.userId) === session.uid)?.amount ?? 0), 0);
 
     const out = [
       `${group.name} (code ${group.id}) · ${currencyOf(group)}`,
       `People: ${who.join(', ')}`,
-      `Spent: ${money(spent)} across ${plural(data.expenses.length, 'expense')} · your share ${money(myShare)}`,
+      `Spent: ${money(spent)} across ${plural(expenses.length, 'expense')} · your share ${money(myShare)}`,
+      ...(ignored.length
+        ? [`Not counted: ${plural(ignored.length, 'expense')} whose shares don't add up or that name someone outside the group (list_expenses marks them). An admin can fix or delete them in the app.`]
+        : []),
       '',
       'Balances:',
       ...[...people.map(p => p.id), ...former].map(balanceLine),
