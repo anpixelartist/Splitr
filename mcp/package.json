@@ -8,7 +8,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "TZ=UTC vitest run test/unit",
-    "test:integration": "npx firebase-tools@15 emulators:exec --config ../firebase.json --only auth,firestore --project demo-splitr \"TZ=UTC vitest run test/integration\""
+    "test:integration": "../node_modules/.bin/firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-splitr \"TZ=UTC vitest run test/integration\""
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.2.4",
