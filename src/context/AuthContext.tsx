@@ -12,6 +12,7 @@ import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { doc, setDoc, getDoc, deleteField } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
+import { useLoadingScreen } from '../components/LoadingScreen';
 
 // ─── Persistence key ──────────────────────────────────────────────────────────
 // 'google' | 'offline' | 'signed-out' | null (first time)
@@ -369,6 +370,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const removeContact = async (id: string) => {
     saveContacts(contacts.filter(c => c.id !== id));
   };
+
+  useLoadingScreen(loading, 'Opening Splitr');
 
   // Kept in my own (private) profile; GroupContext shares it with each group I'm in
   const updateUpiId = (next: string) => {

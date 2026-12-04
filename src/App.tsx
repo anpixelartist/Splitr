@@ -12,6 +12,7 @@ import { GroupProvider } from './context/GroupContext';
 import { PrefsProvider } from './context/PrefsContext';
 import { ToastProvider } from './context/ToastContext';
 import { NamePrompt } from './components/NamePrompt';
+import { LoadingProvider } from './components/LoadingScreen';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
@@ -22,6 +23,7 @@ const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
 function App() {
   return (
+    <LoadingProvider>
     <AuthProvider>
       <ToastProvider>
       <GroupProvider>
@@ -45,6 +47,7 @@ function App() {
       </GroupProvider>
       </ToastProvider>
     </AuthProvider>
+    </LoadingProvider>
   );
 }
 
