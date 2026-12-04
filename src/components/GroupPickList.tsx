@@ -5,10 +5,10 @@ import { DEFAULT_CURRENCY } from '../lib/money';
 import { byRecent } from '../lib/prefill';
 import type { Group } from '../types';
 
-/** Your groups, most recently opened first, for choosing where an expense goes */
-export const GroupPickList: React.FC<{ onPick: (group: Group) => void }> = ({ onPick }) => {
+/** Your groups, most used first, for choosing where an expense goes */
+export const GroupPickList: React.FC<{ onPick: (group: Group) => void; exclude?: string }> = ({ onPick, exclude }) => {
   const { groups } = useGroup();
-  const sorted = useMemo(() => byRecent(groups), [groups]);
+  const sorted = useMemo(() => byRecent(groups).filter(g => g.id !== exclude), [groups, exclude]);
 
   if (sorted.length === 0) {
     return (

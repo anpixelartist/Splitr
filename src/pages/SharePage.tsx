@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Loader2, ReceiptText, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Loader2, ReceiptText, ShieldCheck } from 'lucide-react';
 import { GroupPickList } from '../components/GroupPickList';
 import { clearShares, isShareId, readShare, type ShareMeta } from '../lib/shareInbox';
 import { hashRef, parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
 import { readReceiptText } from '../lib/receipts/ocr';
-import { prefillParams } from '../lib/prefill';
+import { byRecent, defaultGroupFor, prefillParams } from '../lib/prefill';
+import { useGroup } from '../context/GroupContext';
 import { DEFAULT_CURRENCY, formatDate, formatMoney } from '../lib/money';
 import type { ExpenseSource, Group } from '../types';
 
@@ -50,6 +51,10 @@ export const SharePage: React.FC = () => {
   const invalid = params.get('error') === '1' || !isShareId(id);
   const [status, setStatus] = useState<'loading' | 'reading' | 'done'>('loading');
   const [result, setResult] = useState<Loaded>(null);
+  const [choosing, setChoosing] = useState(false);
+  const { groups } = useGroup();
+  // Suggested group: the rupee group you add expenses to most
+  const suggested = useMemo(() => defaultGroupFor(byRecent(groups), DEFAULT_CURRENCY), [groups]);
 
   useEffect(() => {
     if (invalid || !id) return;
@@ -120,11 +125,45 @@ export const SharePage: React.FC = () => {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold tracking-tight px-1">Add to which group?</h2>
-            {parsed?.amount && (
-              <p className="text-sm text-gray-500 px-1">In a group that doesn’t use rupees, you’ll type the amount in its currency.</p>
+            <h2 className="text-lg font-bold tracking-tight px-1">Add to</h2>
+            {suggested ? (
+              <>
+                <div className="bg-surface rounded-3xl p-4 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-semibold shrink-0">
+                    {suggested.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-gray-900 truncate">{suggested.name}</p>
+                    <p className="text-sm text-gray-500">{suggested.currency ?? DEFAULT_CURRENCY}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => pick(suggested)}
+                  className="w-full bg-blue-600 text-white font-bold py-3.5 rounded-2xl active:scale-[0.98] transition-all"
+                >
+                  Add to {suggested.name}
+                </button>
+                {groups.length > 1 && (
+                  <button
+                    onClick={() => setChoosing(c => !c)}
+                    aria-expanded={choosing}
+                    className="w-full flex items-center justify-center gap-1 text-blue-600 font-semibold py-2"
+                  >
+                    Choose another group <ChevronDown className={`w-4 h-4 transition-transform ${choosing ? 'rotate-180' : ''}`} />
+                  </button>
+                )}
+                {choosing && (
+                  <>
+                    {parsed?.amount && (
+                      <p className="text-sm text-gray-500 px-1">In a group that doesn’t use rupees, you’ll type the amount in its currency.</p>
+                    )}
+                    <GroupPickList onPick={pick} exclude={suggested.id} />
+                  </>
+                )}
+              </>
+            ) : (
+              <GroupPickList onPick={pick} />
             )}
-            <GroupPickList onPick={pick} />
           </section>
         </>
       )}

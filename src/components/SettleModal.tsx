@@ -15,6 +15,8 @@ interface Props {
   onClose: () => void;
   /** A member's UPI ID, when they shared one (Pay & split) */
   payIdOf?: (uid: string) => string | undefined;
+  /** Members with an account, who could add a UPI ID (name-only people can't) */
+  members?: string[];
 }
 
 export const SettleModal: React.FC<Props> = ({
@@ -26,6 +28,7 @@ export const SettleModal: React.FC<Props> = ({
   onClose,
   currency = DEFAULT_CURRENCY,
   payIdOf,
+  members = [],
 }) => {
   const digits = currencyDigits(currency);
   // Keyed by payer→payee (not list index) so a plan that changes while the
@@ -220,6 +223,9 @@ export const SettleModal: React.FC<Props> = ({
                       <span className="font-semibold">{toName}</span>
                       {t.to !== currentUserId && (
                         <span className="block text-xs text-gray-400">{toName} will be asked to confirm</span>
+                      )}
+                      {upiOk && t.from === currentUserId && members.includes(t.to) && !payIdOf?.(t.to) && (
+                        <span className="block text-xs text-gray-400">Ask {toName} to add their UPI ID in their profile to pay from here</span>
                       )}
                     </div>
                   </button>

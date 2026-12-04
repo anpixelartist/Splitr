@@ -16,6 +16,7 @@ import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
 import { readGroup, MAX_ACTIVITY_STEP } from '../lib/activity';
 import { v4 as uuidv4 } from 'uuid';
 import { normaliseUpiId } from '../lib/upi';
+import { markExpenseAdded } from '../lib/prefill';
 
 // ─── Firestore layout ────────────────────────────────────────────────────────
 //   groups/{groupId}                      group doc (members, admins, names…)
@@ -384,7 +385,9 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setPayIds({});
     setPayIdsLoaded(false);
     if (!isFirebaseConfigured || !currentGroupId || !uid || !canListen) return;
-    return onSnapshot(payIdsCol(currentGroupId), snap => {
+    // With metadata changes: when the cached list and the server's are both
+    // empty, this is the only way to hear that the server has answered
+    return onSnapshot(payIdsCol(currentGroupId), { includeMetadataChanges: true }, snap => {
       const next: Record<string, string> = {};
       for (const d of snap.docs) {
         const id = normaliseUpiId(String(d.data().upiId ?? ''));
@@ -648,6 +651,8 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // 2. Background Firebase sync
     remote(() => setDoc(doc(expensesCol(gid), newExpense.id), newExpense), 'save the expense');
     bumpActivity(gid, 'expense', 1);
+    // The group picker lists the groups you add to most first
+    markExpenseAdded(gid);
   };
 
   const recordSettlements = async (

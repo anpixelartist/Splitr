@@ -121,6 +121,7 @@ People pay friends and shops in PhonePe, Paytm, BHIM, super.money and Google Pay
 | 2026-12-05 | A ₹ amount is prefilled only into an INR group | Found in testing: ₹500 shared into a GBP group would have become £500. |
 | 2026-12-05 | Content-Security-Policy (§7) moved to its own PR after the flag goes on | A CSP must also allow Firebase sign-in and Firestore; it needs testing on the live site, not only locally. Tesseract is already self-hosted with pinned versions. |
 | 2026-12-05 | UPI IDs live in a members-only `groups/{id}/payIds/{uid}` doc, copied from the person's private profile; not on the group doc | Anyone signed in who has a group's code can read the group doc (that's how joining works), so it can't hold UPI IDs. Each member can write only their own; it's removed when they leave. |
+| 2026-12-05 | A shared receipt suggests a group: the rupee group you've added the most expenses to lately (on this phone), with "Choose another group" for the rest | One tap for the usual case. "Lately" halves every 30 days, so an old trip doesn't stay first; only a rupee group is suggested, since the amount is in rupees. |
 | Reconsider | A native Android app | Only if we later want a Quick Settings tile or a feature the web can't do. |
 
 ## 13. Open questions
