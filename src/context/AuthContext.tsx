@@ -7,7 +7,7 @@ import {
   signOut as firebaseSignOut,
   type User, type AuthError,
 } from 'firebase/auth';
-import { smallPhotoUrl } from '../lib/avatar';
+import { isStoredPhoto, smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { doc, setDoc, getDoc, deleteField } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
@@ -26,8 +26,12 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   isGoogleUser: boolean;
-  /** Small Google profile picture (lib/avatar.ts), or null for guests */
+  /** Your avatar: the photo you chose, else your small Google picture, else null */
   photoURL: string | null;
+  /** True when you chose your own photo (Remove then goes back to Google's) */
+  hasOwnPhoto: boolean;
+  /** Saves a photo from shrinkPhoto (lib/avatar.ts), or null to remove it */
+  updatePhoto: (photo: string | null) => void;
   /** true when running without Firebase: data never leaves this browser */
   isLocalOnly: boolean;
   updateUserName: (name: string) => Promise<void>;
@@ -50,7 +54,7 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType>({
-  user: null, loading: true, isGoogleUser: false, photoURL: null, isLocalOnly: !isFirebaseConfigured,
+  user: null, loading: true, isGoogleUser: false, photoURL: null, hasOwnPhoto: false, updatePhoto: () => {}, isLocalOnly: !isFirebaseConfigured,
   updateUserName: async () => {},
   userName: '', hasDefaultName: false, contacts: [],
   addContact: async () => ({ id: '', name: '' }),
@@ -78,6 +82,13 @@ const lsSaveContacts = (uid: string, contacts: Contact[]) => {
   try { localStorage.setItem(lsContactsKey(uid), JSON.stringify(contacts)); } catch { /* storage full / blocked */ }
 };
 
+const lsPhotoKey = (uid: string) => `splitr_photo_${uid}`;
+const lsGetPhoto = (uid: string): string | null => {
+  try { const v = localStorage.getItem(lsPhotoKey(uid)); return isStoredPhoto(v) ? v : null; } catch { return null; }
+};
+const lsSetPhoto = (uid: string, photo: string | null) => {
+  try { if (photo) localStorage.setItem(lsPhotoKey(uid), photo); else localStorage.removeItem(lsPhotoKey(uid)); } catch { /* storage full / blocked */ }
+};
 const lsGetPref = () => { try { return localStorage.getItem(AUTH_PREF_KEY); } catch { return null; } };
 const lsSetPref = (v: string) => { try { localStorage.setItem(AUTH_PREF_KEY, v); } catch { /* ignore */ } };
 
@@ -130,24 +141,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => { userNameRef.current = userName; }, [userName]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [upiId, setUpiId] = useState<string | null>(null);
+  const [ownPhoto, setOwnPhoto] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   // Linking mutates the same User object in place, so bump this to re-render.
   const [, setAuthTick] = useState(0);
 
   const isGoogleUser = !!(user && !user.isAnonymous && user.providerData?.length > 0);
   // Like the name, a linked guest account only has the photo on the Google entry
-  const photoURL = isGoogleUser
+  const googlePhoto = isGoogleUser
     ? smallPhotoUrl(user!.photoURL || user!.providerData.find(p => p.providerId === GoogleAuthProvider.PROVIDER_ID)?.photoURL)
     : null;
+  const photoURL = ownPhoto ?? googlePhoto;
 
   // ── Load user profile from Firestore (or localStorage fallback) ────────────
   const loadProfile = async (u: User) => {
+    setOwnPhoto(lsGetPhoto(u.uid)); // instant, then the saved one below
     try {
       const snap = await getDoc(doc(db, 'users', u.uid));
       if (snap.exists()) {
         setUserName(snap.data().name || u.displayName || 'You');
         setContacts(snap.data().contacts || lsGetContacts(u.uid));
         setUpiId(typeof snap.data().upiId === 'string' ? snap.data().upiId : '');
+        const photo = isStoredPhoto(snap.data().photo) ? snap.data().photo as string : null;
+        setOwnPhoto(photo);
+        lsSetPhoto(u.uid, photo);
       } else {
         setUpiId('');
         const defaultName = u.displayName || `User ${u.uid.substring(0, 4)}`;
@@ -168,6 +185,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(mockUser);
     setUserName(localStorage.getItem('splitr_display_name') || 'You');
     setContacts(lsGetContacts(MOCK_UID));
+    setOwnPhoto(lsGetPhoto(MOCK_UID));
     setLoading(false);
   };
 
@@ -380,9 +398,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setDoc(doc(db, 'users', user.uid), { upiId: next || deleteField() }, { merge: true }).catch(() => {});
   };
 
+  // Kept in my own (private) profile only: groups never see it
+  const updatePhoto = (photo: string | null) => {
+    if (!user || (photo !== null && !isStoredPhoto(photo))) return;
+    setOwnPhoto(photo);
+    lsSetPhoto(user.uid, photo);
+    if (user.uid === MOCK_UID) return;
+    setDoc(doc(db, 'users', user.uid), { photo: photo ?? deleteField() }, { merge: true }).catch(() => {});
+  };
+
   return (
     <AuthContext.Provider value={{
-      user, loading, isGoogleUser, photoURL, isLocalOnly: !isFirebaseConfigured,
+      user, loading, isGoogleUser, photoURL, hasOwnPhoto: ownPhoto !== null, updatePhoto, isLocalOnly: !isFirebaseConfigured,
       updateUserName, userName, hasDefaultName: !!user && isDefaultName(userName),
       contacts, addContact, updateContact, removeContact,
       upiId, updateUpiId,
