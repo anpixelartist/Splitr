@@ -314,6 +314,30 @@ describe('expenses', () => {
     await assertFails(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 's5'), { ...expense('s5', 'bob'), split: 'shares' }));
   });
 
+  it('can say they came from a UPI receipt, by app and reference hash only', async () => {
+    const source = { kind: 'upi', app: 'phonepe', refHash: 'a'.repeat(64) };
+    const add = (id: string, src: unknown) =>
+      setDoc(doc(as('bob'), 'groups', GID, 'expenses', id), { ...expense(id, 'bob'), source: src });
+    await assertSucceeds(add('u1', source));
+    await assertSucceeds(add('u2', { ...source, app: 'other' }));
+    await assertFails(add('u3', { ...source, ref: '600000000001' }));          // the reference itself
+    await assertFails(add('u4', { ...source, refHash: '600000000001' }));      // not a hash
+    await assertFails(add('u5', { ...source, refHash: 'A'.repeat(64) }));      // not lowercase hex
+    await assertFails(add('u6', { ...source, app: 'evilpay' }));
+    await assertFails(add('u7', { ...source, kind: 'sms' }));
+    await assertFails(add('u8', { kind: 'upi', app: 'phonepe' }));
+    await assertFails(add('u9', 'phonepe'));
+  });
+
+  it('keep where they came from when edited', async () => {
+    const source = { kind: 'upi', app: 'bhim', refHash: 'b'.repeat(64) };
+    await assertSucceeds(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'u1'), { ...expense('u1', 'bob'), source }));
+    await assertSucceeds(edit('bob', 'u1', { description: 'Tea' }));
+    await assertFails(edit('bob', 'u1', { source: { ...source, refHash: 'c'.repeat(64) } }));
+    await assertFails(edit('bob', 'u1', { source: deleteField() }));
+    await assertFails(edit('alice', 'e1', { source }));
+  });
+
   it('only admins can delete them', async () => {
     await assertFails(deleteDoc(doc(as('bob'), 'groups', GID, 'expenses', 'e1')));
     await assertSucceeds(deleteDoc(doc(as('alice'), 'groups', GID, 'expenses', 'e1')));
@@ -431,6 +455,42 @@ describe('deleting a whole group', () => {
 });
 
 // Each of these was possible before (see the private security advisories).
+describe('UPI IDs for Pay & split', () => {
+  const payId = (db: Firestore, uid: string) => doc(db, 'groups', GID, 'payIds', uid);
+
+  it('each member sets only their own, in UPI ID form', async () => {
+    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis' }));
+    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: '9876543210@ybl' }));
+    await assertFails(setDoc(payId(as('bob'), 'alice'), { upiId: 'bob.k@okaxis' }));        // someone else's
+    await assertFails(setDoc(payId(as('dave'), 'dave'), { upiId: 'dave@okaxis' }));        // not a member
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'Bob@OkAxis' }));            // not normalised
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'javascript:alert(1)' }));
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob@okaxis', phone: '98' }));
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 42 }));
+  });
+
+  it('only members can read them', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'groups', GID, 'payIds', 'alice'), { upiId: 'alice@okaxis' });
+    });
+    await assertSucceeds(getDoc(payId(as('bob'), 'alice')));
+    await assertSucceeds(getDocs(collection(as('bob'), 'groups', GID, 'payIds')));
+    await assertFails(getDoc(payId(as('dave'), 'alice')));
+    await assertFails(getDocs(collection(as('dave'), 'groups', GID, 'payIds')));
+    await assertFails(getDoc(payId(anon(), 'alice')));
+  });
+
+  it('can be removed by their owner or when the group is purged', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'groups', GID, 'payIds', 'alice'), { upiId: 'alice@okaxis' });
+      await setDoc(doc(ctx.firestore(), 'groups', GID, 'payIds', 'bob'), { upiId: 'bob@okaxis' });
+    });
+    await assertFails(deleteDoc(payId(as('bob'), 'alice')));
+    await assertSucceeds(deleteDoc(payId(as('bob'), 'bob')));
+    await assertSucceeds(deleteDoc(payId(as('alice'), 'alice')));
+  });
+});
+
 describe('only people in the group', () => {
   // A group that lists its placeholders, as the app now writes them
   const listPlaceholders = () => env.withSecurityRulesDisabled(async ctx => {
@@ -491,5 +551,28 @@ describe('only people in the group', () => {
   it('makes an admin hand the role on when leaving', async () => {
     await assertFails(updateDoc(doc(as('alice'), 'groups', GID), { members: ['bob'] }));
     await assertSucceeds(updateDoc(doc(as('alice'), 'groups', GID), { members: ['bob'], admins: ['bob'] }));
+  });
+});
+
+describe('expense payer and group codes', () => {
+  it('refuses an expense paid by someone outside the group', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await updateDoc(doc(ctx.firestore(), 'groups', GID), { participantIds: ['p1'] });
+    });
+    await assertFails(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'x1'), { ...expense('x1', 'bob'), paidBy: 'ghost' }));
+    await assertSucceeds(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'x2'), { ...expense('x2', 'bob'), paidBy: 'p1' }));
+    await assertFails(updateDoc(doc(as('alice'), 'groups', GID, 'expenses', 'e1'),
+      { paidBy: 'ghost', editedBy: 'alice', editedAt: serverTimestamp() }));
+  });
+
+  it('only creates groups whose code uses the app\'s alphabet', async () => {
+    const g = (id: string) => ({
+      id, name: 'G', members: ['carl'], admins: ['carl'], createdBy: 'carl',
+      memberNames: { carl: 'Carl' }, participants: [], participantIds: [], createdAt: '',
+    });
+    await assertSucceeds(setDoc(doc(as('carl'), 'groups', 'ABC234XY'), g('ABC234XY')));
+    await assertFails(setDoc(doc(as('carl'), 'groups', 'AB#?Z2'), g('AB#?Z2')));
+    await assertFails(setDoc(doc(as('carl'), 'groups', 'ABCD'), g('ABCD')));
+    await assertFails(setDoc(doc(as('carl'), 'groups', 'ABCOL1'), g('ABCOL1')));
   });
 });

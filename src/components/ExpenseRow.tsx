@@ -34,6 +34,8 @@ type Props = {
   payerName: string;
   money: (n: number) => string;
   settled: boolean;
+  /** Ignored by balances (lib/ledger.ts): the shares don't add up, or it names someone outside the group */
+  notCounted?: boolean;
   /** Shown in the subtitle when the list groups by month */
   date?: string;
   /** Mouse users get a ⋯ button for the same actions as a long press */
@@ -42,14 +44,15 @@ type Props = {
   onActions: () => void;
 };
 
-export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, settled, date, hasActions, onOpen, onActions }) => {
+export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, settled, notCounted = false, date, hasActions, onOpen, onActions }) => {
   const { consumeLongPress, handlers } = useLongPress(onActions);
   const { icon: Icon, tint } = CATEGORY_LOOK[expenseCategory(expense.description)];
   const impact = myImpact(expense, uid);
   const paidByMe = expense.paidBy === uid;
 
   const side =
-    impact.kind === 'lent' ? { label: 'you lent', amount: money(impact.amount), tone: 'text-green-600 dark:text-green-400' }
+    notCounted ? { label: 'not counted', amount: null, tone: 'text-red-600 dark:text-red-400' }
+    : impact.kind === 'lent' ? { label: 'you lent', amount: money(impact.amount), tone: 'text-green-600 dark:text-green-400' }
     : impact.kind === 'borrowed' ? { label: 'you borrowed', amount: money(impact.amount), tone: 'text-red-600 dark:text-red-400' }
     : impact.kind === 'self' ? { label: 'just you', amount: null, tone: 'text-gray-400' }
     : { label: 'not involved', amount: null, tone: 'text-gray-400' };
@@ -64,7 +67,7 @@ export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, se
         type="button"
         {...(hasActions ? handlers : {})}
         onClick={() => { if (!consumeLongPress()) onOpen(); }}
-        aria-label={`${expense.description}. ${date ? `${date}. ` : ''}${subtitle}. ${side.label}${side.amount ? ` ${side.amount}` : ''}${expense.editedBy ? '. Edited' : ''}${settled ? '. Settled' : ''}`}
+        aria-label={`${expense.description}. ${date ? `${date}. ` : ''}${subtitle}. ${side.label}${side.amount ? ` ${side.amount}` : ''}${expense.editedBy ? '. Edited' : ''}${settled ? '. Settled' : ''}${notCounted ? '. Not counted: the shares don\'t add up, or it names someone outside the group' : ''}`}
         className="w-full text-left flex items-center gap-3 pl-4 select-none [-webkit-touch-callout:none] hover:bg-gray-50 active:bg-gray-100 transition-colors focus-visible:outline-none focus-visible:bg-gray-50"
       >
         <span aria-hidden="true" className={`relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>
@@ -83,6 +86,7 @@ export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, se
               {date && <>{date} · </>}
               {subtitle}
               {expense.editedBy && <span className="text-gray-400"> · edited</span>}
+              {notCounted && <span className="text-red-600 dark:text-red-400"> · shares don't add up</span>}
             </span>
           </span>
           <span className="text-right shrink-0">

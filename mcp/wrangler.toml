@@ -15,3 +15,15 @@ id = "c9f5c35c1e4a4277995c1a4c62f7d118"
 # Not set here, on purpose (same values as the app's VITE_FIREBASE_*):
 #   FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID
 # Production: `npx wrangler secret put <NAME>`. Local: `.dev.vars` (see .dev.vars.example).
+
+# Rate limits: 60 requests a minute per signed-in person on /mcp, and per IP
+# address on /authorize and /oauth/register (src/index.ts). namespace_id is
+# any number unique within the Cloudflare account.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
+
+# Optional: serve only the connector's real address, e.g.
+# [vars]
+# PUBLIC_ORIGIN = "https://splitr-mcp.<your-subdomain>.workers.dev"

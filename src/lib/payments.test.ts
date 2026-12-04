@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { initialStatus, effectiveStatus, countsTowardBalances, allowedActions, AUTO_CONFIRM_MS } from './payments';
+import { initialStatus, effectiveStatus, allowedActions, AUTO_CONFIRM_MS } from './payments';
 import { calculateBalances } from './settlement';
 import type { SettlementRecord } from '../types';
 
@@ -38,7 +38,7 @@ describe('payment confirmation', () => {
     const expenses = [{ id: 'e', groupId: 'g', description: 'x', amount: 500, paidBy: 'rahul', createdAt: '',
       splits: [{ userId: 'rahul', amount: 250 }, { userId: 'priya', amount: 250 }] }];
     const pending = pay({});
-    const counted = (rs: SettlementRecord[]) => rs.filter(r => countsTowardBalances(r, 1_000_001));
+    const counted = (rs: SettlementRecord[]) => rs.filter(r => effectiveStatus(r, 1_000_001) === 'confirmed');
     expect(calculateBalances(expenses, counted([pending]))['priya'].netBalance).toBe(-250);
     expect(calculateBalances(expenses, counted([{ ...pending, status: 'confirmed' }]))['priya'].netBalance).toBe(0);
     expect(calculateBalances(expenses, counted([{ ...pending, status: 'rejected' }]))['priya'].netBalance).toBe(-250);

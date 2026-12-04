@@ -7,8 +7,9 @@ import {
   signOut as firebaseSignOut,
   type User, type AuthError,
 } from 'firebase/auth';
+import { smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, deleteField } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
 import { useLoadingScreen } from '../components/LoadingScreen';
@@ -25,6 +26,8 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   isGoogleUser: boolean;
+  /** Small Google profile picture (lib/avatar.ts), or null for guests */
+  photoURL: string | null;
   /** true when running without Firebase: data never leaves this browser */
   isLocalOnly: boolean;
   updateUserName: (name: string) => Promise<void>;
@@ -35,6 +38,10 @@ interface AuthContextType {
   addContact: (name: string) => Promise<Contact>;
   updateContact: (id: string, name: string) => Promise<void>;
   removeContact: (id: string) => Promise<void>;
+  /** My UPI ID for Pay & split: '' for none, null until the profile has loaded */
+  upiId: string | null;
+  /** Save a normalised UPI ID, or '' to remove it */
+  updateUpiId: (upiId: string) => void;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   continueOffline: () => Promise<void>;
@@ -43,12 +50,13 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType>({
-  user: null, loading: true, isGoogleUser: false, isLocalOnly: !isFirebaseConfigured,
+  user: null, loading: true, isGoogleUser: false, photoURL: null, isLocalOnly: !isFirebaseConfigured,
   updateUserName: async () => {},
   userName: '', hasDefaultName: false, contacts: [],
   addContact: async () => ({ id: '', name: '' }),
   updateContact: async () => {},
   removeContact: async () => {},
+  upiId: null, updateUpiId: () => {},
   signInWithGoogle: async () => {},
   signOut: async () => {},
   continueOffline: async () => {},
@@ -121,11 +129,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const userNameRef = useRef('');
   useEffect(() => { userNameRef.current = userName; }, [userName]);
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [upiId, setUpiId] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   // Linking mutates the same User object in place, so bump this to re-render.
   const [, setAuthTick] = useState(0);
 
   const isGoogleUser = !!(user && !user.isAnonymous && user.providerData?.length > 0);
+  // Like the name, a linked guest account only has the photo on the Google entry
+  const photoURL = isGoogleUser
+    ? smallPhotoUrl(user!.photoURL || user!.providerData.find(p => p.providerId === GoogleAuthProvider.PROVIDER_ID)?.photoURL)
+    : null;
 
   // ── Load user profile from Firestore (or localStorage fallback) ────────────
   const loadProfile = async (u: User) => {
@@ -134,7 +147,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (snap.exists()) {
         setUserName(snap.data().name || u.displayName || 'You');
         setContacts(snap.data().contacts || lsGetContacts(u.uid));
+        setUpiId(typeof snap.data().upiId === 'string' ? snap.data().upiId : '');
       } else {
+        setUpiId('');
         const defaultName = u.displayName || `User ${u.uid.substring(0, 4)}`;
         // Don't await: offline writes only resolve once the server acknowledges them
         setDoc(doc(db, 'users', u.uid), { name: defaultName, contacts: lsGetContacts(u.uid) }, { merge: true })
@@ -358,11 +373,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useLoadingScreen(loading, 'Opening Splitr');
 
+  // Kept in my own (private) profile; GroupContext shares it with each group I'm in
+  const updateUpiId = (next: string) => {
+    if (!user || user.uid === MOCK_UID) return;
+    setUpiId(next);
+    setDoc(doc(db, 'users', user.uid), { upiId: next || deleteField() }, { merge: true }).catch(() => {});
+  };
+
   return (
     <AuthContext.Provider value={{
-      user, loading, isGoogleUser, isLocalOnly: !isFirebaseConfigured,
+      user, loading, isGoogleUser, photoURL, isLocalOnly: !isFirebaseConfigured,
       updateUserName, userName, hasDefaultName: !!user && isDefaultName(userName),
       contacts, addContact, updateContact, removeContact,
+      upiId, updateUpiId,
       signInWithGoogle, signOut, continueOffline, authError,
       clearAuthError: () => setAuthError(null),
     }}>

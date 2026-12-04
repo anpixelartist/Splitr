@@ -15,6 +15,8 @@ type Props = {
   nameOf: (id: string) => string;
   money: (n: number) => string;
   isSettled: (e: Expense) => boolean;
+  /** Ids of expenses balances ignore (lib/ledger.ts) */
+  notCounted?: Set<string>;
   canDelete: boolean;
   onOpen: (e: Expense) => void;
   onActions: (e: Expense) => void;
@@ -26,7 +28,7 @@ const ROW_SPRING = { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 } as
 const FLASH = 'rgb(10 132 255 / 0.16)';
 const NO_FLASH = 'rgb(10 132 255 / 0)';
 
-export const ExpenseFeed: React.FC<Props> = ({ expenses, uid, nameOf, money, isSettled, canDelete, onOpen, onActions }) => {
+export const ExpenseFeed: React.FC<Props> = ({ expenses, uid, nameOf, money, isSettled, notCounted, canDelete, onOpen, onActions }) => {
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
   // "Today" moves on at midnight, also in an app left open for days
@@ -137,6 +139,7 @@ export const ExpenseFeed: React.FC<Props> = ({ expenses, uid, nameOf, money, isS
                         payerName={nameOf(e.paidBy)}
                         money={money}
                         settled={isSettled(e)}
+                        notCounted={notCounted?.has(e.id) ?? false}
                         date={day.showDates ? dayLabel(Date.parse(e.createdAt), now) : undefined}
                         hasActions={canDelete}
                         onOpen={() => onOpen(e)}

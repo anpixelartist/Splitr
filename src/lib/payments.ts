@@ -20,8 +20,6 @@ export function effectiveStatus(r: SettlementRecord, now = Date.now()): PaymentS
   return status;
 }
 
-export const countsTowardBalances = (r: SettlementRecord, now = Date.now()) =>
-  effectiveStatus(r, now) === 'confirmed';
 
 /** Status changes `uid` may make on this payment (mirrors firestore.rules). */
 export function allowedActions(

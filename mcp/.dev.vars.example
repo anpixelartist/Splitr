@@ -1,6 +1,6 @@
 # Copy to .dev.vars for `npm run dev` (wrangler dev). Never commit .dev.vars.
 #
-# Against the Firebase emulators (`npx firebase-tools@15 emulators:start --only auth,firestore --project demo-splitr`
+# Against the Firebase emulators (`npx firebase emulators:start --only auth,firestore --project demo-splitr`
 # from the repo root):
 FIREBASE_API_KEY=demo-key
 FIREBASE_AUTH_DOMAIN=127.0.0.1
