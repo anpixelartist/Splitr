@@ -8,6 +8,7 @@ import type { Expense, SplitConfig, SplitMethod } from '../types';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
 import { ItemizedEditor } from './ItemizedEditor';
 import { newItem, type ChargeDraft, type ItemDraft } from './itemizedDrafts';
+import type { Prefill } from '../lib/prefill';
 
 interface Props {
   onClose: () => void;
@@ -20,6 +21,8 @@ interface Props {
   settledBefore?: boolean;
   /** Offered for an existing expense when this person may delete it */
   onDelete?: () => void;
+  /** Start a new expense with these fields filled in (from a link or a shared receipt) */
+  prefill?: Prefill;
 }
 
 const METHODS: { id: SplitMethod; label: string; hint: string }[] = [
@@ -116,8 +119,12 @@ function toConfig(d: Drafts, people: string[]): SplitConfig {
   }
 }
 
-export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false, onDelete }) => {
-  const { addExpense, updateExpense, currentGroup } = useGroup();
+export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false, onDelete, prefill }) => {
+  const { addExpense, updateExpense, currentGroup, expenses } = useGroup();
+  // The same receipt shared before into this group
+  const duplicate = !expense && prefill?.source
+    ? expenses.find(e => e.source?.refHash === prefill.source!.refHash)
+    : undefined;
   const { user } = useAuth();
   const currency = currentGroup?.currency ?? DEFAULT_CURRENCY;
   const digits = currencyDigits(currency);
@@ -126,8 +133,13 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
   const step = digits === 0 ? '1' : '0.01';
   const [init] = useState(() => initialDrafts(expense, users, digits));
 
-  const [description, setDescription] = useState(expense?.description ?? '');
-  const [amount, setAmount] = useState(expense ? expense.amount.toFixed(digits) : '');
+  const [description, setDescription] = useState(expense?.description ?? prefill?.description ?? '');
+  const [amount, setAmount] = useState(() => {
+    if (expense) return expense.amount.toFixed(digits);
+    // A prefilled amount the group's currency can't hold (paise in a whole-number currency) is left empty
+    const p = prefill?.amount;
+    return p !== undefined && (digits > 0 || Number.isInteger(Number(p))) ? p : '';
+  });
   const [paidBy, setPaidBy] = useState(expense?.paidBy ?? user?.uid ?? '');
   // Each method keeps its own inputs, so switching back and forth loses nothing
   const [method, setMethod] = useState<SplitMethod>(init.method);
@@ -217,7 +229,7 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
         )) { setSaving(false); return; }
         await updateExpense(expense.id, data);
       } else {
-        await addExpense({ groupId: currentGroup.id, ...data });
+        await addExpense({ groupId: currentGroup.id, ...data, ...(prefill?.source ? { source: prefill.source } : {}) });
       }
       setSaved(true);
       // Close after the animation plays
@@ -338,6 +350,14 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
           <div className="anim-fade-in mx-4 mt-3 p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 dark:text-red-300 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {/* ── Same receipt shared before ────────────────────────────────── */}
+        {duplicate && (
+          <div role="alert" className="mx-4 mt-3 p-3 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800 dark:text-amber-300 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>This receipt was already added here as “{duplicate.description}”. Save only if it’s a different payment.</span>
           </div>
         )}
 

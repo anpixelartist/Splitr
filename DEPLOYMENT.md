@@ -56,8 +56,8 @@ You need: a Google account, Node.js 20 or newer (`node -v`), and this repo.
 ### 5. Connect this folder to your project
 ```bash
 npm install
-npx firebase-tools@15 login          # opens a browser, sign in with the same Google account
-npx firebase-tools@15 use --add      # pick your project, type "default" as the alias
+npx firebase login          # opens a browser, sign in with the same Google account
+npx firebase use --add      # pick your project, type "default" as the alias
 ```
 This creates a small `.firebaserc` file naming your project. Git ignores it on purpose: the project name is also your app's address (`<project>.web.app`), so keeping it out of a public repo keeps the address private.
 
@@ -101,6 +101,12 @@ One-time setup (about 10 minutes):
 
 Deploys show under the repo's **Actions** tab. To redeploy without a code change, open **Deploy → Run workflow**. If a missing setting would produce a broken build, the run stops and names the setting instead of deploying.
 
+**Feature switches.** Some features ship switched off and are turned on with a repository *variable* (not a secret): **Settings → Secrets and variables → Actions → Variables → New repository variable**, then **Actions → Deploy → Run workflow** to rebuild.
+
+| Variable | Value | Turns on |
+|---|---|---|
+| `VITE_UPI_SHARE` | `1` | Sharing a UPI receipt to Splitr from PhonePe, Paytm, BHIM, super.money or Google Pay ([docs/upi-capture/vision.md](docs/upi-capture/vision.md)). Read on the phone; nothing is uploaded. Delete the variable and redeploy to turn it off. |
+
 **Undo a bad release:** Firebase console → **Hosting → Release history** → **Roll back** on the previous release (instant). Then revert the commit on `main` so the next deploy doesn't bring it back.
 
 ---
@@ -130,7 +136,7 @@ npm run deploy      # build + upload
 ```
 Installed apps pick up the new version automatically the next time they're opened (sometimes it takes closing and reopening once).
 
-Only the rules changed? `npx firebase-tools@15 deploy --only firestore:rules` is faster.
+Only the rules changed? `npx firebase deploy --only firestore:rules` is faster.
 
 ---
 
@@ -164,7 +170,7 @@ Why reads stay low: the app keeps an offline copy of your data, so reopening it 
 | **Google sign-in fails** with `auth/unauthorized-domain` | Authentication → **Settings → Authorized domains** → add the domain you opened the app on. `*.web.app`, `*.firebaseapp.com` and `localhost` are there by default. |
 | Google shows **"Error 400: redirect_uri_mismatch"** | Step 7 is missing: add `https://<the site you opened>/__/auth/handler` to the OAuth client's *Authorized redirect URIs*. |
 | You pick a Google account, come back, and **nothing changes** (or a "Google sign-in didn't finish" banner) | The app was served from somewhere other than Firebase Hosting (`*.web.app` / `*.firebaseapp.com`), so sign-in still hops between sites. Set `VITE_FIREBASE_AUTH_DOMAIN` to the domain you serve from, do step 7 for it, and deploy again. On Firebase Hosting this is automatic. |
-| "Couldn't save…" / permission errors | Make sure the rules are deployed: `npx firebase-tools@15 deploy --only firestore:rules`. |
+| "Couldn't save…" / permission errors | Make sure the rules are deployed: `npx firebase deploy --only firestore:rules`. |
 | People see an old version | Close the app fully and reopen it. On a laptop, refresh with Ctrl+Shift+R. |
 | "Could not start a session" on first open | The very first launch needs internet (to create the account). After that it works offline. |
 
@@ -181,7 +187,7 @@ npm run test:rules         # security-rules tests (needs Java 11+, uses the Fire
 
 **Testing without touching real data** (needs Java):
 ```bash
-npx firebase-tools@15 emulators:start --only auth,firestore --project demo-splitr
+npx firebase emulators:start --only auth,firestore --project demo-splitr
 VITE_USE_EMULATORS=true npm run dev     # in a second terminal
 ```
 The emulator has a fake Google sign-in, so you can test everything.
