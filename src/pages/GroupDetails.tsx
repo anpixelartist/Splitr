@@ -923,6 +923,7 @@ export const GroupDetails: React.FC = () => {
           currentUserId={user?.uid || ''}
           onRecord={async (selected) => { await recordSettlements(selected); }}
           payIdOf={uid => (currentGroup.members.includes(uid) ? payIds[uid] : undefined)}
+          members={currentGroup.members}
           onClose={() => setIsSettleOpen(false)}
         />
       )}

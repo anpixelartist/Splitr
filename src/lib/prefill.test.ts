@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readPrefill, prefillParams, recentGroupIds, markGroupUsed, byRecent, MAX_DESCRIPTION } from './prefill';
+import { readPrefill, prefillParams, recentGroupIds, markGroupUsed, byRecent, markExpenseAdded, groupUseScores, defaultGroupFor, MAX_DESCRIPTION } from './prefill';
 
 const q = (s: string) => new URLSearchParams(s);
 
@@ -57,7 +57,41 @@ describe('recent groups', () => {
 
   it('sorts groups by recent use, keeping the rest in order', () => {
     const groups = ['a', 'b', 'c', 'd'].map(id => ({ id }));
-    expect(byRecent(groups, ['c', 'a']).map(g => g.id)).toEqual(['c', 'a', 'b', 'd']);
-    expect(byRecent(groups, []).map(g => g.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(byRecent(groups, ['c', 'a'], new Map()).map(g => g.id)).toEqual(['c', 'a', 'b', 'd']);
+    expect(byRecent(groups, [], new Map()).map(g => g.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('most used groups', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const groups = ['a', 'b', 'c', 'd'].map(id => ({ id }));
+
+  it('puts the group with the most expenses added first, ahead of one just opened', () => {
+    const s = new MemoryStorage();
+    markExpenseAdded('b', s, 0); markExpenseAdded('b', s, 0); markExpenseAdded('c', s, 0);
+    expect(byRecent(groups, ['d', 'c'], groupUseScores(s, 0)).map(g => g.id)).toEqual(['b', 'c', 'd', 'a']);
+  });
+
+  it('lets old use fade, so this month beats an old trip', () => {
+    const s = new MemoryStorage();
+    for (let i = 0; i < 4; i++) markExpenseAdded('trip', s, 0);
+    markExpenseAdded('flat', s, 90 * DAY); markExpenseAdded('flat', s, 90 * DAY);
+    const scores = groupUseScores(s, 90 * DAY);
+    expect(scores.get('flat')!).toBeGreaterThan(scores.get('trip')!);
+  });
+
+  it('survives bad stored data', () => {
+    const s = new MemoryStorage();
+    s.setItem('splitr_group_use', '[1]');
+    expect(groupUseScores(s).size).toBe(0);
+    s.setItem('splitr_group_use', '{"x":{"score":"9","at":0},"y":{"score":2,"at":0}}');
+    expect([...groupUseScores(s, 0).keys()]).toEqual(['y']);
+  });
+
+  it('suggests the most used rupee group for a receipt', () => {
+    const sorted = [{ id: 'gbp', currency: 'GBP' }, { id: 'old' }, { id: 'inr', currency: 'INR' }];
+    expect(defaultGroupFor(sorted, 'INR')?.id).toBe('old');
+    expect(defaultGroupFor([{ id: 'gbp', currency: 'GBP' }], 'INR')?.id).toBe('gbp');
+    expect(defaultGroupFor([], 'INR')).toBeUndefined();
   });
 });

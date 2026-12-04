@@ -231,7 +231,7 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
           {!isLocalOnly && upiId !== null && (
             <section>
               <h3 className="font-semibold text-gray-700 mb-1">Your UPI ID</h3>
-              <p className="text-sm text-gray-500 mb-3">Optional. People in your groups can then pay you from Splitr. Only they can see it.</p>
+              <p className="text-sm text-gray-500 mb-3">Optional. People who owe you will see a Pay button in Settle up, to send you money from their UPI app. Only people in your groups can see your ID.</p>
               <form onSubmit={saveUpi} className="flex gap-2">
                 <input
                   type="text"
