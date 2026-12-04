@@ -71,3 +71,22 @@ export async function createOnce(db: Firestore, w: Write): Promise<Doc | null> {
 
 /** "14:02 UTC" */
 export const timeOf = (v: string | number) => new Date(v).toISOString().slice(11, 16) + ' UTC';
+
+/**
+ * After adding an expense or payment: bump the group's activity counter, as
+ * the app does, so other members see an unread badge (src/lib/activity.ts).
+ * Best effort: what was added is already saved, so a failure is ignored.
+ */
+export async function bumpActivity(db: Firestore, groupId: string, uid: string, kind: 'expense' | 'payment') {
+  try {
+    await db.commit([{
+      path: `groups/${groupId}`,
+      data: { activity: { by: uid, kind } },
+      updateFields: ['activity.by', 'activity.kind'],
+      serverTime: ['activity.at'],
+      increment: { 'activity.n': 1 },
+    }]);
+  } catch (err) {
+    console.warn('[splitr-mcp] could not update group activity', err);
+  }
+}

@@ -8,6 +8,7 @@ import { SharePage } from './pages/SharePage';
 import { SHARE_ENABLED } from './lib/shareInbox';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GroupProvider } from './context/GroupContext';
+import { PrefsProvider } from './context/PrefsContext';
 import { ToastProvider } from './context/ToastContext';
 import { NamePrompt } from './components/NamePrompt';
 
@@ -23,6 +24,7 @@ function App() {
     <AuthProvider>
       <ToastProvider>
       <GroupProvider>
+      <PrefsProvider>
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
@@ -32,6 +34,7 @@ function App() {
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
         </BrowserRouter>
+      </PrefsProvider>
       </GroupProvider>
       </ToastProvider>
     </AuthProvider>

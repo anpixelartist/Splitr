@@ -2,10 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { db, isFirebaseConfigured } from '../firebase/config';
 import {
   collection, query, where, onSnapshot, doc, getDoc, getDocs,
-  setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp,
+  setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp, increment,
   type DocumentReference,
 } from 'firebase/firestore';
-import type { Group, Expense, SettlementRecord, PaymentStatus } from '../types';
+import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus } from '../types';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { calculateBalances, isSettled, validateExpense } from '../lib/settlement';
@@ -13,6 +13,7 @@ import { applyClaims, resolveId, groupPeople } from '../lib/claims';
 import { initialStatus } from '../lib/payments';
 import { ledger } from '../lib/ledger';
 import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
+import { readGroup, MAX_ACTIVITY_STEP } from '../lib/activity';
 import { v4 as uuidv4 } from 'uuid';
 import { normaliseUpiId } from '../lib/upi';
 
@@ -20,7 +21,7 @@ import { normaliseUpiId } from '../lib/upi';
 //   groups/{groupId}                      group doc (members, admins, names…)
 //   groups/{groupId}/expenses/{id}        expenses
 //   groups/{groupId}/settlements/{id}     recorded settlement payments
-//   users/{uid}                           profile + contacts
+//   users/{uid}                           profile + contacts, pinned groups, seen activity (PrefsContext)
 // Sub-collections let the security rules restrict reads to group members.
 
 const groupDoc = (gid: string) => doc(db, 'groups', gid);
@@ -263,7 +264,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // synced yet" — keep the localStorage seed. Anything else is the truth,
         // including an empty list from the server (all groups left/deleted).
         if (snapshot.empty && snapshot.metadata.fromCache) { setLoading(false); return; }
-        const data = snapshot.docs.map(d => ({ ...d.data(), id: d.id })) as Group[];
+        const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
         setGroups(data);
         groupsRef.current = data;
         lsSave(groupsLsKey(uid), data);
@@ -299,7 +300,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       { includeMetadataChanges: true }, // so we hear when a pending write is acknowledged
       (docSnap) => {
         if (docSnap.exists()) {
-          const g = { ...docSnap.data(), id: docSnap.id } as Group;
+          const g = readGroup(docSnap.data({ serverTimestamps: 'estimate' }), docSnap.id);
           setCurrentGroup(g);
           setCurrentGroupStatus('ready');
           setMembershipSynced(!!uid && g.members.includes(uid) && !docSnap.metadata.hasPendingWrites);
@@ -465,6 +466,30 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCurrentGroup(null);
   };
 
+  // Something new in a group: bump its activity counter so other members see
+  // an unread badge (lib/activity.ts). Best effort: the expense or payment is
+  // already saved, so a failure here only costs a badge and is not reported.
+  const bumpActivity = (gid: string, kind: GroupActivity['kind'], count: number) => {
+    if (!uid || count < 1) return;
+    const step = Math.min(count, MAX_ACTIVITY_STEP);
+    const bump = (g: Group): Group => g.id !== gid ? g : {
+      ...g, activity: { n: (g.activity?.n ?? 0) + step, at: Date.now(), by: uid, kind },
+    };
+    setCurrentGroup(prev => prev && bump(prev));
+    setGroups(prev => {
+      const next = prev.map(bump);
+      saveGroupsLocal(next);
+      return next;
+    });
+    if (!isFirebaseConfigured) return;
+    updateDoc(groupDoc(gid), {
+      'activity.n': increment(step),
+      'activity.at': serverTimestamp(),
+      'activity.by': uid,
+      'activity.kind': kind,
+    }).catch(err => console.warn('[Splitr] Could not update group activity', err));
+  };
+
   // Deletes a group with all its expenses and settlements. Queries the server
   // so nothing is orphaned; falls back to what's loaded locally when offline.
   const purgeGroup = async (gid: string, knownExpenses: Expense[], knownSettlements: SettlementRecord[]) => {
@@ -622,6 +647,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // 2. Background Firebase sync
     remote(() => setDoc(doc(expensesCol(gid), newExpense.id), newExpense), 'save the expense');
+    bumpActivity(gid, 'expense', 1);
   };
 
   const recordSettlements = async (
@@ -657,6 +683,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       newRecords.forEach(r => batch.set(doc(settlementsCol(gid), r.id), { ...r, recordedAt: serverTimestamp() }));
       return batch.commit();
     }, 'record the settlement');
+    bumpActivity(gid, 'payment', newRecords.length);
   };
 
   const decidePayment = async (id: string, status: PaymentStatus) => {

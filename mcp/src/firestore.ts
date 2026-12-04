@@ -78,6 +78,8 @@ export type Write = {
   updateFields?: string[];
   /** Fields set to the server's time (serverTimestamp() in the JS SDK). */
   serverTime?: string[];
+  /** Integer fields to add to atomically (increment() in the JS SDK). */
+  increment?: Record<string, number>;
 };
 
 // ─── Client ──────────────────────────────────────────────────────────────────
@@ -163,8 +165,13 @@ export class Firestore {
           update: { name: `${this.root}/documents/${w.path}`, fields: encodeFields(w.data) },
           ...(w.updateFields ? { updateMask: { fieldPaths: w.updateFields } } : {}),
           ...(w.mustNotExist ? { currentDocument: { exists: false } } : w.updateFields ? { currentDocument: { exists: true } } : {}),
-          ...(w.serverTime?.length
-            ? { updateTransforms: w.serverTime.map(fieldPath => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })) }
+          ...(w.serverTime?.length || w.increment
+            ? {
+                updateTransforms: [
+                  ...(w.serverTime ?? []).map(fieldPath => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })),
+                  ...Object.entries(w.increment ?? {}).map(([fieldPath, n]) => ({ fieldPath, increment: { integerValue: String(n) } })),
+                ],
+              }
             : {}),
         })),
       }),

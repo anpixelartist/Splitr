@@ -3,7 +3,7 @@ import type { Expense } from '../../../src/types';
 import { splitEqually, validateExpense } from '../../../src/lib/settlement';
 import { resolveId } from '../../../src/lib/claims';
 import { UserFacingError, currencyOf, digitsOf, moneyIn, peopleIn, pickGroup, pickPerson } from '../group';
-import { REPEAT_WINDOW_MS, WRITES, createOnce, run, stableId, timeOf, type RegisterTool } from './common';
+import { REPEAT_WINDOW_MS, WRITES, bumpActivity, createOnce, run, stableId, timeOf, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
 
 // Saves an expense exactly as the app's addExpense does (GroupContext.tsx):
@@ -96,6 +96,7 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
     const db = await session.db();
     const existing = await createOnce(db, { path: `groups/${group.id}/expenses/${expense.id}`, data: expense });
     if (existing) return alreadySaved(existing);
+    await bumpActivity(db, group.id, session.uid, 'expense');
 
     const name = (id: string) => (id === session.uid ? 'you' : people.find(p => p.id === id)!.name);
     return [

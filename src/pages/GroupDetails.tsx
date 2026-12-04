@@ -1,7 +1,9 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useGroup, DELETE_UNDO_MS } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
+import { useMarkSeenWhileOpen } from '../context/PrefsContext';
+import { recordGroupUse } from '../lib/groupUse';
 import { ArrowLeft, Receipt, Share2, Plus, Crown, Trash2, CheckCircle2, MoreVertical, LogOut, ChevronDown, SearchX, UserPlus, Loader2 } from 'lucide-react';
 import { calculateBalances, calculateSettlements, isSettled } from '../lib/settlement';
 import { AddExpenseModal } from '../components/AddExpenseModal';
@@ -74,6 +76,21 @@ export const GroupDetails: React.FC = () => {
     return () => setCurrentGroupId(null);
   }, [id, setCurrentGroupId]);
 
+  // The context can still hold the previous group for a moment after `id` changes
+  const shownGroup = currentGroup?.id === id ? currentGroup : null;
+
+  // Unread badges on Home clear while the group is open
+  useMarkSeenWhileOpen(shownGroup, isMember);
+
+  // Home lists the groups I open most first (once per visit, members only)
+  const usedGroup = useRef<string | null>(null);
+  useEffect(() => {
+    if (!id || !user || !isMember || shownGroup === null || usedGroup.current === id) return;
+    usedGroup.current = id;
+    recordGroupUse(user.uid, id);
+  }, [id, user, isMember, shownGroup]);
+
+  // The quick-add picker (/add) offers this device's recent groups first
   useEffect(() => {
     if (id && isMember) markGroupUsed(id);
   }, [id, isMember]);
