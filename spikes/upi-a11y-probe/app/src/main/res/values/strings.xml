@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Splitr UPI Probe</string>
+    <string name="service_label">Splitr UPI Probe</string>
+    <string name="service_description">Test build. Reads screens of PhonePe, Paytm, BHIM, Google Pay and super.money only, to check whether their payment-success page can be read. Nothing leaves the phone unless you tap Share.</string>
+</resources>
