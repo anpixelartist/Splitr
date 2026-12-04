@@ -61,7 +61,9 @@ describe('list_expenses', () => {
     const { text } = await call('list_expenses', { group: 'GOA111' });
     expect(text).toContain('Goa Trip: 2 of 2 expenses, newest first:');
     const lines = text.split('\n').slice(1);
-    expect(lines[0]).toBe('- 21 Oct 2026 · Taxi · ₹400.00 · paid by Priya · split 2 ways (your share ₹200.00)');
+    expect(lines[0]).toBe('- 21 Oct 2026 · Taxi · ₹400.00 · paid by Priya · split 2 ways · from a PhonePe receipt (your share ₹200.00)');
+    // Never the hash
+    expect(text).not.toContain('ffff');
     expect(lines[1]).toBe('- 20 Oct 2026 · Dinner at the shack · ₹1,200.00 · paid by you · split 4 ways (your share ₹300.00)');
   });
 

@@ -3,6 +3,9 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Home } from './pages/Home';
 import { GroupDetails } from './pages/GroupDetails';
 import { LoginPage } from './pages/LoginPage';
+import { AddPicker } from './pages/AddPicker';
+import { SharePage } from './pages/SharePage';
+import { SHARE_ENABLED } from './lib/shareInbox';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GroupProvider } from './context/GroupContext';
 import { PrefsProvider } from './context/PrefsContext';
@@ -25,6 +28,8 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
+            <Route path="/add" element={<RequireAuth><AddPicker /></RequireAuth>} />
+            {SHARE_ENABLED && <Route path="/share" element={<RequireAuth><SharePage /></RequireAuth>} />}
             <Route path="/group/:id" element={<RequireAuth><GroupDetails /></RequireAuth>} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>

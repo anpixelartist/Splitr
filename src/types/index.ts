@@ -53,6 +53,28 @@ export type Expense = {
   editedBy?: string;    // who last edited it
   editedAt?: number;    // ms, server time
   split?: SplitConfig;  // how it was split, so editing reopens it the same way (absent on older expenses)
+  source?: ExpenseSource; // added from a shared UPI receipt
+};
+
+/** Apps a shared UPI receipt can come from ('other': not recognised) */
+export const RECEIPT_APPS = ['phonepe', 'bhim', 'supermoney', 'paytm', 'gpay', 'other'] as const;
+
+/**
+ * Where an expense came from. Only a SHA-256 hash of the 12-digit UPI
+ * reference is kept, to spot the same receipt shared twice; never the
+ * reference itself or anything else from the receipt.
+ */
+export type ExpenseSource = {
+  kind: 'upi';
+  app: (typeof RECEIPT_APPS)[number];
+  refHash: string; // 64 lowercase hex characters
+};
+
+export const isExpenseSource = (v: unknown): v is ExpenseSource => {
+  const s = v as ExpenseSource | null;
+  return !!s && typeof s === 'object' && Object.keys(s).length === 3 && s.kind === 'upi'
+    && (RECEIPT_APPS as readonly string[]).includes(s.app)
+    && typeof s.refHash === 'string' && /^[0-9a-f]{64}$/.test(s.refHash);
 };
 
 // ── How an expense is split (see lib/splits.ts) ─────────────────────────────

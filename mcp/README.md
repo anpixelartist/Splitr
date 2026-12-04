@@ -101,7 +101,7 @@ Needs Java 21+ for the Firestore emulator.
 
 ```bash
 # Terminal 1 (repo root): emulators with the real firestore.rules
-npx firebase-tools@15 emulators:start --only auth,firestore --project demo-splitr
+npx firebase emulators:start --only auth,firestore --project demo-splitr
 
 # Terminal 2 (mcp/)
 cp .dev.vars.example .dev.vars

@@ -1,7 +1,12 @@
 import { z } from 'zod';
-import { moneyIn, namer, pickGroup } from '../group';
+import { moneyIn, namer, pickGroup, summarize } from '../group';
 import { READ_ONLY, day, plural, run, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
+
+// Expenses added by sharing a UPI receipt carry the app's id (never the receipt itself)
+const RECEIPT_APP_NAMES: Record<string, string> = {
+  phonepe: 'PhonePe', bhim: 'BHIM', supermoney: 'super.money', paytm: 'Paytm', gpay: 'Google Pay', other: 'UPI',
+};
 
 export const registerListExpenses: RegisterTool = (server, { session }) => {
   server.registerTool('list_expenses', {
@@ -18,7 +23,9 @@ export const registerListExpenses: RegisterTool = (server, { session }) => {
     annotations: READ_ONLY,
   }, ({ group: query, search, limit = 10 }) => run(async () => {
     const group = pickGroup(await session.groups(), query);
-    const { expenses } = await session.groupData(group);
+    const data = await session.groupData(group);
+    const { expenses } = data;
+    const ignored = new Set(summarize(data).ignored.map(e => e.id));
     const money = moneyIn(group);
     const name = namer(group, session.uid);
 
@@ -34,8 +41,10 @@ export const registerListExpenses: RegisterTool = (server, { session }) => {
     const lines = shown.map(e => {
       const mine = e.splits.find(s => s.userId === session.uid)?.amount;
       const split = e.splits.length === 1 ? `for ${name(e.splits[0].userId)}` : `split ${e.splits.length} ways`;
-      return `- ${day(e.createdAt)} · ${e.description} · ${money(e.amount)} · paid by ${name(e.paidBy)} · ${split}`
-        + (mine !== undefined ? ` (your share ${money(mine)})` : ' (you\'re not in it)');
+      const from = e.source?.kind === 'upi' ? ` · from a ${RECEIPT_APP_NAMES[e.source.app] ?? 'UPI'} receipt` : '';
+      return `- ${day(e.createdAt)} · ${e.description} · ${money(e.amount)} · paid by ${name(e.paidBy)} · ${split}${from}`
+        + (mine !== undefined ? ` (your share ${money(mine)})` : ' (you\'re not in it)')
+        + (ignored.has(e.id) ? ' · NOT COUNTED: the shares don\'t add up or it names someone outside the group' : '');
     });
     const scope = needle ? ` matching "${search}"` : '';
     return `${group.name}: ${shown.length} of ${plural(matching.length, 'expense')}${scope}, newest first:\n${lines.join('\n')}`;
