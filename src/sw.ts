@@ -39,6 +39,15 @@ cleanupOutdatedCaches();
 // the account picker returns and nothing happens.
 registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/^\/__\//] }));
 
+// Receipt reading (Tesseract.js, several MB): cached the first time a receipt
+// is shared, so later shares read offline. Paths carry the pinned version.
+if (SHARE_ENABLED) {
+  registerRoute(
+    ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/tesseract/'),
+    new CacheFirst({ cacheName: 'tesseract', plugins: [new ExpirationPlugin({ maxEntries: 6 })] }),
+  );
+}
+
 // Inter is only fetched by devices without SF Pro, so it isn't precached
 // (iPhones would download it for nothing); cache it on first use instead
 registerRoute(

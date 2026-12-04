@@ -4,6 +4,8 @@ import { Home } from './pages/Home';
 import { GroupDetails } from './pages/GroupDetails';
 import { LoginPage } from './pages/LoginPage';
 import { AddPicker } from './pages/AddPicker';
+import { SharePage } from './pages/SharePage';
+import { SHARE_ENABLED } from './lib/shareInbox';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { GroupProvider } from './context/GroupContext';
 import { ToastProvider } from './context/ToastContext';
@@ -25,6 +27,7 @@ function App() {
           <Routes>
             <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
             <Route path="/add" element={<RequireAuth><AddPicker /></RequireAuth>} />
+            {SHARE_ENABLED && <Route path="/share" element={<RequireAuth><SharePage /></RequireAuth>} />}
             <Route path="/group/:id" element={<RequireAuth><GroupDetails /></RequireAuth>} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>

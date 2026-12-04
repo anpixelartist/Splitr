@@ -51,6 +51,42 @@ export function findRupeeAmount(text: string): string | undefined {
   return found.size === 1 ? [...found][0] : undefined;
 }
 
+// Tesseract has no ₹ glyph: it reads "₹500" as "3500", "2500", "%500" and so on.
+const RUPEE_MISREADS = '23%zZfF&¥?';
+const FIGURE = /(?<![\w.,])(\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)(?![\w,]|\.\d)/g;
+
+/**
+ * When OCR lost the ₹ sign: N is the amount only if it is printed on its own
+ * somewhere AND once more with one extra leading character that is a known ₹
+ * misread ("3500" next to "500"). Two sightings must agree, and only one N may
+ * qualify; anything else stays empty.
+ */
+export function findMisreadRupee(text: string): string | undefined {
+  const tokens = new Set<string>();
+  // Times and dates are full of figures that pair up by chance ("10:37" and "7")
+  const cleaned = text
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?/gi, ' ')
+    .replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_RE}\\.?,?(?:\\s+\\d{2,4})?`, 'gi'), ' ')
+    .replace(new RegExp(`\\b${MONTH_RE}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?`, 'gi'), ' ');
+  for (const line of cleaned.split(/\r?\n/)) {
+    for (const m of line.matchAll(FIGURE)) tokens.add(m[1].replace(/,/g, ''));
+    // A misread sign glued to the figure: "%500", "z500", "₹500" lost to "3500"
+    for (const m of line.matchAll(/(?<![\w.,])([^\s\d])(\d[\d,]*(?:\.\d{1,2})?)(?![\w,]|\.\d)/g)) {
+      if (RUPEE_MISREADS.includes(m[1])) tokens.add(`${m[1]}${m[2].replace(/,/g, '')}`);
+    }
+  }
+  const found = new Set<string>();
+  for (const t of tokens) {
+    if (!RUPEE_MISREADS.includes(t[0])) continue;
+    const rest = t.slice(1);
+    if (tokens.has(rest)) {
+      const a = cleanAmount(rest);
+      if (a) found.add(a);
+    }
+  }
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
 const REF_LABEL = /(?:UTR|UPI\s*(?:Ref(?:erence)?|transaction)\s*(?:No\.?|ID|Number)?|Transaction\s*ID)\s*[:-]?\s*(\d{12})(?!\d)/i;
 
 /** The 12-digit UPI reference: a labelled one first, else the only 12-digit number present */
@@ -166,7 +202,7 @@ export function parseReceipt(input: ReceiptInput): ParsedReceipt {
   const ocr = input.ocrText ?? '';
   if (ocr.trim()) {
     const lines = ocr.split(/\r?\n/);
-    const amount = findRupeeAmount(ocr);
+    const amount = findRupeeAmount(ocr) ?? findMisreadRupee(ocr);
     // Two sources that disagree: leave it to the person
     if (out.amount && amount && out.amount !== amount) delete out.amount;
     else if (!out.amount && amount) out.amount = amount;
