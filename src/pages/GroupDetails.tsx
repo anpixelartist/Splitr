@@ -15,6 +15,7 @@ import { ExpenseFeed } from '../components/ExpenseFeed';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { PersonAvatar } from '../components/PersonAvatar';
 import { Sheet } from '../components/Sheet';
+import { useLoadingScreen } from '../components/LoadingScreen';
 import { useToast } from '../context/ToastContext';
 import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
@@ -316,6 +317,14 @@ export const GroupDetails: React.FC = () => {
     [groupUsers, getMemberName],
   );
 
+  // Full-screen wait while the group loads or a join goes through
+  useLoadingScreen(
+    !currentGroup && currentGroupStatus !== 'not-found',
+    'Opening the group',
+    !navigator.onLine ? "You're offline: this group isn't saved on this device yet." : undefined,
+  );
+  useLoadingScreen(joining, `Joining ${currentGroup?.name ?? 'the group'}`);
+
   if (currentGroupStatus === 'not-found') {
     return (
       <div className="max-w-md mx-auto min-h-screen flex flex-col items-center justify-center p-8 text-center">
@@ -331,15 +340,7 @@ export const GroupDetails: React.FC = () => {
     );
   }
 
-  if (!currentGroup) {
-    return (
-      <div className="p-8 text-center text-gray-500">
-        <Loader2 className="w-6 h-6 animate-spin mx-auto mb-3 text-gray-400" />
-        Loading group…
-        {!navigator.onLine && <p className="text-xs mt-2">You're offline — this group isn't saved on this device yet.</p>}
-      </div>
-    );
-  }
+  if (!currentGroup) return null; // the loading screen covers this
 
   // Visiting a shared link for a group you haven't joined yet
   const joinChoices = unclaimedParticipants(currentGroup.participants, currentGroup.claims);

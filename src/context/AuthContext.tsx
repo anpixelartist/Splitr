@@ -11,6 +11,7 @@ import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
+import { useLoadingScreen } from '../components/LoadingScreen';
 
 // ─── Persistence key ──────────────────────────────────────────────────────────
 // 'google' | 'offline' | 'signed-out' | null (first time)
@@ -354,6 +355,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const removeContact = async (id: string) => {
     saveContacts(contacts.filter(c => c.id !== id));
   };
+
+  useLoadingScreen(loading, 'Opening Splitr');
 
   return (
     <AuthContext.Provider value={{
