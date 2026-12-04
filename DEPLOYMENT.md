@@ -101,6 +101,12 @@ One-time setup (about 10 minutes):
 
 Deploys show under the repo's **Actions** tab. To redeploy without a code change, open **Deploy → Run workflow**. If a missing setting would produce a broken build, the run stops and names the setting instead of deploying.
 
+**Feature switches.** Some features ship switched off and are turned on with a repository *variable* (not a secret): **Settings → Secrets and variables → Actions → Variables → New repository variable**, then **Actions → Deploy → Run workflow** to rebuild.
+
+| Variable | Value | Turns on |
+|---|---|---|
+| `VITE_UPI_SHARE` | `1` | Sharing a UPI receipt to Splitr from PhonePe, Paytm, BHIM, super.money or Google Pay ([docs/upi-capture/vision.md](docs/upi-capture/vision.md)). Read on the phone; nothing is uploaded. Delete the variable and redeploy to turn it off. |
+
 **Undo a bad release:** Firebase console → **Hosting → Release history** → **Roll back** on the previous release (instant). Then revert the commit on `main` so the next deploy doesn't bring it back.
 
 ---

@@ -33,6 +33,10 @@ jobs:
       VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
       VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
       VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+      # Feature switch, not a secret: Settings → Secrets and variables → Actions →
+      # Variables → VITE_UPI_SHARE = 1 turns on sharing UPI receipts to Splitr
+      # (docs/upi-capture/vision.md). Unset or anything else: off.
+      VITE_UPI_SHARE: ${{ vars.VITE_UPI_SHARE }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
