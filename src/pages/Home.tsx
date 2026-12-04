@@ -42,7 +42,8 @@ const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
 export const Home: React.FC = () => {
   const { user, userName, photoURL, contacts, addContact, isLocalOnly, authError, clearAuthError } = useAuth();
-  const [photoFailed, setPhotoFailed] = useState(false);
+  // The address that failed to load, so a new photo gets its own chance
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const { groups, createGroup, loading } = useGroup();
   const { pinned, seen, togglePin, markSeen } = usePrefs();
   const navigate = useNavigate();
@@ -138,7 +139,7 @@ export const Home: React.FC = () => {
             aria-label="Profile & contacts"
           >
             <span className="text-sm font-medium text-gray-600 hidden sm:block">{userName}</span>
-            {photoURL && !photoFailed ? (
+            {photoURL && photoURL !== failedPhoto ? (
               <img
                 src={photoURL}
                 alt=""
@@ -146,7 +147,7 @@ export const Home: React.FC = () => {
                 height={36}
                 className="w-9 h-9 rounded-full object-cover bg-gray-200"
                 referrerPolicy="no-referrer"
-                onError={() => setPhotoFailed(true)}
+                onError={() => setFailedPhoto(photoURL)}
               />
             ) : (
               <span className="w-9 h-9 bg-gradient-to-b from-gray-300 to-gray-400 text-white rounded-full flex items-center justify-center font-semibold text-sm select-none">

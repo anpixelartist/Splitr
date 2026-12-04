@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLoadingScreen } from '../components/LoadingScreen';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ChevronDown, Loader2, ReceiptText, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ReceiptText } from 'lucide-react';
 import { GroupPickList } from '../components/GroupPickList';
 import { clearShares, isShareId, readShare, type ShareMeta } from '../lib/shareInbox';
 import { hashRef, parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
@@ -17,10 +18,15 @@ const APP_NAMES: Record<ReceiptApp, string> = {
 type Loaded = { parsed: ParsedReceipt; source?: ExpenseSource; rejected?: ShareMeta['rejected'] } | null;
 
 // One load per share, so React's double effect in development doesn't read a
-// share that the first run already deleted
+// share that the first run already deleted. How far it got goes to whichever
+// screen is showing it now.
 const loads = new Map<string, Promise<Loaded>>();
+type Progress = { status: 'loading' | 'reading'; progress?: number };
+const listeners = new Map<string, (p: Progress) => void>();
+const latest = new Map<string, Progress>();
+const notify = (id: string, p: Progress) => { latest.set(id, p); listeners.get(id)?.(p); };
 
-async function load(id: string, onReading: (parsed: ParsedReceipt) => void): Promise<Loaded> {
+async function load(id: string): Promise<Loaded> {
   const share = await readShare(id);
   // The receipt is now only in memory: delete it from the phone's storage right away
   await clearShares();
@@ -29,9 +35,9 @@ async function load(id: string, onReading: (parsed: ParsedReceipt) => void): Pro
   const input = { text: meta.text ?? meta.title, fileName: meta.fileName, sharedAt: new Date(meta.sharedAt) };
   let parsed = parseReceipt(input);
   if (image) {
-    onReading(parsed);
+    notify(id, { status: 'reading', progress: 0 });
     try {
-      parsed = parseReceipt({ ...input, ocrText: await readReceiptText(image) });
+      parsed = parseReceipt({ ...input, ocrText: await readReceiptText(image, progress => notify(id, { status: 'reading', progress })) });
     } catch {
       // Couldn't read the image: keep what the share text and file name gave
     }
@@ -50,6 +56,7 @@ export const SharePage: React.FC = () => {
   const id = params.get('id');
   const invalid = params.get('error') === '1' || !isShareId(id);
   const [status, setStatus] = useState<'loading' | 'reading' | 'done'>('loading');
+  const [progress, setProgress] = useState<number | undefined>(undefined);
   const [result, setResult] = useState<Loaded>(null);
   const [choosing, setChoosing] = useState(false);
   const { groups } = useGroup();
@@ -59,10 +66,20 @@ export const SharePage: React.FC = () => {
   useEffect(() => {
     if (invalid || !id) return;
     let live = true;
-    if (!loads.has(id)) loads.set(id, load(id, () => { if (live) setStatus('reading'); }));
+    const show = (p: Progress) => { if (live) { setStatus(p.status); setProgress(p.progress); } };
+    listeners.set(id, show);
+    const seen = latest.get(id);
+    if (seen) show(seen);
+    if (!loads.has(id)) loads.set(id, load(id));
     loads.get(id)!.then(r => { if (live) { setResult(r); setStatus('done'); } }, () => { if (live) setStatus('done'); });
-    return () => { live = false; };
+    return () => { live = false; if (listeners.get(id) === show) listeners.delete(id); };
   }, [id, invalid]);
+
+  // The app's full-screen loader; while reading, the coin turns with the work
+  useLoadingScreen(status !== 'done' && !invalid, status === 'reading' ? 'Reading the receipt' : 'Opening the receipt', {
+    detail: 'Read on this phone. Nothing is uploaded.',
+    progress: status === 'reading' ? progress : undefined,
+  });
 
   const parsed = result?.parsed;
   const pick = (group: Group) => {
@@ -86,13 +103,8 @@ export const SharePage: React.FC = () => {
       </header>
 
       {status !== 'done' && !invalid ? (
-        <div className="bg-surface rounded-3xl p-8 text-center space-y-3" role="status">
-          <Loader2 className="w-7 h-7 text-blue-600 animate-spin mx-auto" />
-          <p className="font-semibold text-gray-900">{status === 'reading' ? 'Reading the receipt…' : 'Opening…'}</p>
-          <p className="text-sm text-gray-500 flex items-center justify-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" /> Read on this phone. Nothing is uploaded.
-          </p>
-        </div>
+        // Covered by the full-screen loader; this keeps the page from jumping
+        <div className="min-h-[12rem]" aria-hidden="true" />
       ) : !result ? (
         <div className="bg-surface rounded-3xl p-8 text-center space-y-2">
           <p className="font-semibold text-gray-900">Nothing to add</p>

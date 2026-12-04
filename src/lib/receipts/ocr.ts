@@ -39,8 +39,25 @@ async function prepare(image: Blob): Promise<HTMLCanvasElement> {
   return canvas;
 }
 
-/** The receipt's text, read on this device */
-export async function readReceiptText(image: Blob): Promise<string> {
+// Tesseract reports each stage from 0 to 1; together they make one 0..1 for
+// the loading screen. Reading the text itself is most of the wait.
+const STAGES: Record<string, [number, number]> = {
+  'loading tesseract core': [0, 0.15],
+  'initializing tesseract': [0.15, 0.2],
+  'loading language traineddata': [0.2, 0.35],
+  'initializing api': [0.35, 0.4],
+  'recognizing text': [0.4, 1],
+};
+
+/** The receipt's text, read on this device. `onProgress` gets 0..1, only ever going up. */
+export async function readReceiptText(image: Blob, onProgress?: (progress: number) => void): Promise<string> {
+  let done = 0;
+  const report = (status: string, p: number) => {
+    const stage = STAGES[status];
+    if (!stage || !onProgress) return;
+    const next = stage[0] + (stage[1] - stage[0]) * Math.min(1, Math.max(0, p));
+    if (next > done) { done = next; onProgress(done); }
+  };
   const [{ createWorker }, canvas] = await Promise.all([import('tesseract.js'), prepare(image)]);
   const worker = await createWorker('eng', 1, {
     workerPath: `${__TESSERACT_DIR__}/worker.min.js`,
@@ -49,9 +66,11 @@ export async function readReceiptText(image: Blob): Promise<string> {
     // The service worker caches the language file; don't keep a second copy in IndexedDB
     cacheMethod: 'none',
     workerBlobURL: false,
+    logger: (m: { status: string; progress: number }) => report(m.status, m.progress),
   });
   try {
     const { data } = await worker.recognize(canvas);
+    onProgress?.(1);
     return data.text;
   } finally {
     await worker.terminate();
