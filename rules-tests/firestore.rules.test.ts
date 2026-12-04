@@ -78,14 +78,23 @@ describe('groups', () => {
   it('creates a new group for yourself', async () => {
     await assertSucceeds(setDoc(doc(as('dave'), 'groups', 'NEW234'), {
       ...baseGroup, id: 'NEW234', members: ['dave'], admins: ['dave'], createdBy: 'dave',
-      memberNames: { dave: 'Dave' }, participants: [],
+      memberNames: { dave: 'Dave' }, participants: [], participantIds: [],
     }));
+  });
+
+  it('lists the participants\' ids with a new group, and adds no one else\'s name', async () => {
+    const g = { ...baseGroup, id: 'NEW345', members: ['dave'], admins: ['dave'], createdBy: 'dave', memberNames: { dave: 'Dave' } };
+    await assertSucceeds(setDoc(doc(as('dave'), 'groups', 'NEW345'), { ...g, participantIds: ['p1'] }));
+    await assertFails(setDoc(doc(as('dave'), 'groups', 'NEW456'), { ...g, id: 'NEW456' }));
+    await assertFails(setDoc(doc(as('dave'), 'groups', 'NEW567'), { ...g, id: 'NEW567', participantIds: [] }));
+    await assertFails(setDoc(doc(as('dave'), 'groups', 'NEW678'),
+      { ...g, id: 'NEW678', participantIds: ['p1'], memberNames: { dave: 'Dave', alice: 'Alice' } }));
   });
 
   it('stores a currency code with a new group, and never changes it', async () => {
     const g = (id: string, currency: string) => ({
       id, name: 'G', members: ['carl'], admins: ['carl'], createdBy: 'carl',
-      memberNames: {}, participants: [], createdAt: '', currency,
+      memberNames: {}, participants: [], participantIds: [], createdAt: '', currency,
     });
     await assertSucceeds(setDoc(doc(as('carl'), 'groups', 'CUR234'), g('CUR234', 'INR')));
     await assertFails(setDoc(doc(as('carl'), 'groups', 'CUR345'), g('CUR345', 'rupees')));
@@ -380,5 +389,69 @@ describe('deleting a whole group', () => {
     batch.delete(doc(db, 'groups', GID, 'settlements', 's1'));
     batch.delete(doc(db, 'groups', GID));
     await assertSucceeds(batch.commit());
+  });
+});
+
+// Each of these was possible before (see the private security advisories).
+describe('only people in the group', () => {
+  // A group that lists its placeholders, as the app now writes them
+  const listPlaceholders = () => env.withSecurityRulesDisabled(async ctx => {
+    await updateDoc(doc(ctx.firestore(), 'groups', GID), { participantIds: ['p1'] });
+  });
+  const someoneLeft = () => env.withSecurityRulesDisabled(async ctx => {
+    await updateDoc(doc(ctx.firestore(), 'groups', GID), { 'memberNames.dave': 'Dave' });
+  });
+  const pay = (uid: string, id: string, data: Record<string, unknown>) =>
+    setDoc(doc(as(uid), 'groups', GID, 'settlements', id), { ...recorded(id, uid, 'confirmed'), ...data });
+
+  it('refuses a payment to or from an id outside the group', async () => {
+    await listPlaceholders();
+    await assertFails(pay('bob', 'g1', { to: 'ghost', status: 'confirmed' }));
+    await assertFails(pay('bob', 'g2', { to: 'ghost', status: 'pending' }));
+    await assertFails(pay('alice', 'g3', { from: 'ghost', to: 'alice' }));
+    await assertSucceeds(pay('bob', 'g4', { to: 'p1', status: 'confirmed' }));
+  });
+
+  it('never confirms at once a payment to someone who left', async () => {
+    await someoneLeft();
+    await assertFails(pay('bob', 'l1', { to: 'dave', status: 'confirmed' }));
+    await assertSucceeds(pay('bob', 'l2', { to: 'dave', status: 'pending' }));
+    await listPlaceholders();
+    await assertFails(pay('bob', 'l3', { to: 'dave', status: 'confirmed' }));
+  });
+
+  it('only lets placeholders be claimed, never someone who left', async () => {
+    await someoneLeft();
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { 'claims.dave': 'bob' }));
+    await assertFails(updateDoc(doc(as('eve'), 'groups', GID), {
+      members: arrayUnion('eve'), 'memberNames.eve': 'Eve', 'claims.dave': 'eve',
+    }));
+    await listPlaceholders();
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { 'claims.ghost': 'bob' }));
+    await assertSucceeds(updateDoc(doc(as('bob'), 'groups', GID), { 'claims.p1': 'bob' }));
+  });
+
+  it('does not let an admin add anyone: people join themselves', async () => {
+    await assertFails(updateDoc(doc(as('alice'), 'groups', GID), { members: arrayUnion('victim') }));
+    await assertFails(updateDoc(doc(as('alice'), 'groups', GID), { members: ['alice', 'victim'] }));
+  });
+
+  it('lets an admin list an older group\'s placeholders', async () => {
+    await assertSucceeds(updateDoc(doc(as('alice'), 'groups', GID), { participantIds: ['p1'] }));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { participantIds: ['p1', 'ghost'] }));
+  });
+
+  it('accepts only a short text as a display name', async () => {
+    await assertFails(updateDoc(doc(as('mallory'), 'groups', GID),
+      { members: arrayUnion('mallory'), 'memberNames.mallory': { not: 'a name' } }));
+    await assertFails(updateDoc(doc(as('mallory'), 'groups', GID),
+      { members: arrayUnion('mallory'), 'memberNames.mallory': 'x'.repeat(101) }));
+    await assertFails(updateDoc(doc(as('bob'), 'groups', GID), { 'memberNames.bob': 'x'.repeat(101) }));
+    await assertSucceeds(updateDoc(doc(as('bob'), 'groups', GID), { 'memberNames.bob': 'x'.repeat(100) }));
+  });
+
+  it('makes an admin hand the role on when leaving', async () => {
+    await assertFails(updateDoc(doc(as('alice'), 'groups', GID), { members: ['bob'] }));
+    await assertSucceeds(updateDoc(doc(as('alice'), 'groups', GID), { members: ['bob'], admins: ['bob'] }));
   });
 });

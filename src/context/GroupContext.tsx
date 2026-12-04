@@ -98,6 +98,9 @@ const randomGroupCode = () => {
   return Array.from(bytes, b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
 };
 
+// The longest name firestore.rules accept in a group's memberNames
+const nameInGroup = (name: string) => name.slice(0, 100);
+
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 const adminsOf = (group: Group): string[] =>
@@ -372,13 +375,30 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     if (!isFirebaseConfigured || !uid || !userName) return;
     for (const g of groups) {
-      if (!g.members.includes(uid) || g.memberNames?.[uid] === userName) continue;
-      const attempt = `${g.id}:${userName}`;
+      const name = nameInGroup(userName);
+      if (!g.members.includes(uid) || g.memberNames?.[uid] === name) continue;
+      const attempt = `${g.id}:${name}`;
       if (nameSyncAttempts.current.has(attempt)) continue; // don't retry-loop on failure
       nameSyncAttempts.current.add(attempt);
-      updateDoc(groupDoc(g.id), { [`memberNames.${uid}`]: userName }).catch(() => {});
+      updateDoc(groupDoc(g.id), { [`memberNames.${uid}`]: name }).catch(() => {});
     }
   }, [groups, uid, userName]);
+
+  // ── Older groups: list the name-only participants' ids ────────────────────
+  // firestore.rules use `participantIds` to tell placeholders from everyone
+  // else. Groups created before it existed get it from the first admin who
+  // opens the app. Only admins may write it.
+  const participantIdSyncs = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isFirebaseConfigured || !uid) return;
+    for (const g of groups) {
+      if (g.participantIds || !adminsOf(g).includes(uid) || !g.members.includes(uid)) continue;
+      if (participantIdSyncs.current.has(g.id)) continue; // once per session
+      participantIdSyncs.current.add(g.id);
+      const participantIds = (g.participants ?? []).map(p => p.id);
+      updateDoc(groupDoc(g.id), { participantIds }).catch(() => {});
+    }
+  }, [groups, uid]);
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -461,9 +481,10 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id: groupId, name,
       members: [user.uid],
       participants,
+      participantIds: participants.map(p => p.id),
       createdBy: user.uid,
       admins: [user.uid],
-      memberNames: { [user.uid]: userName },
+      memberNames: { [user.uid]: nameInGroup(userName) },
       currency,
       createdAt: new Date().toISOString(),
     };
@@ -519,7 +540,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // recognised as that person already, so no new claim is written (the
         // rules allow one claim per member, and re-writing the same one is refused).
         const writeClaim = !!claimId && !Object.values(group.claims ?? {}).includes(user.uid);
-        const name = writeClaim ? nameAfterClaim(group, claimId) : userName;
+        const name = nameInGroup(writeClaim ? nameAfterClaim(group, claimId) : userName);
         claimedFrom = writeClaim ? group : null;
         // Add member uid + store display name so others can show our name without Firestore reads.
         // FieldPath: participant ids are UUIDs, which aren't safe in a dotted string path.
@@ -572,7 +593,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const gid = currentGroupId;
 
     const now = new Date().toISOString();
-    const members = currentGroup?.members ?? [];
+    const roster = currentGroup ?? { members: [] };
     const newRecords: SettlementRecord[] = transactions.map(t => ({
       id: uuidv4(),
       groupId: gid,
@@ -581,7 +602,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       amount: t.amount,
       recordedBy: uid,
       createdAt: now,
-      status: initialStatus(uid, t.to, members),
+      status: initialStatus(uid, t.to, roster),
       recordedAt: Date.now(), // replaced by the server's time on write
     }));
 

@@ -39,8 +39,24 @@ export const claimedBy = (claims: Claims, uid: string) =>
 type Roster = {
   members: string[];
   participants?: { id: string; name: string }[];
+  participantIds?: string[];
+  memberNames?: Record<string, string>;
   claims?: Record<string, string>;
 };
+
+/**
+ * A name-only participant's id. Groups list them in `participantIds`; older
+ * groups don't have it yet, and there anyone who never joined counts (never a
+ * member, nor someone who left). Same logic as isPlaceholderId in firestore.rules.
+ */
+export const isPlaceholderId = (group: Roster, id: string) =>
+  group.participantIds
+    ? group.participantIds.includes(id)
+    : !group.members.includes(id) && !(id in (group.memberNames ?? {}));
+
+/** A name-only participant nobody has claimed: nobody can confirm a payment to them. */
+export const isUnclaimedPlaceholder = (group: Roster, id: string) =>
+  isPlaceholderId(group, id) && !group.claims?.[id];
 
 /**
  * Everyone in the group, each person once: app members plus the name-only
