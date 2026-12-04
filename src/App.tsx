@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { LazyMotion, MotionConfig, domAnimation } from 'motion/react';
 import { Home } from './pages/Home';
 import { GroupDetails } from './pages/GroupDetails';
 import { LoginPage } from './pages/LoginPage';
@@ -25,6 +26,10 @@ function App() {
       <ToastProvider>
       <GroupProvider>
       <PrefsProvider>
+      {/* Every Motion animation follows the OS "reduce motion" setting. Only
+          the animation features the app uses are loaded (m.* components). */}
+      <LazyMotion features={domAnimation} strict>
+      <MotionConfig reducedMotion="user">
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />
@@ -34,6 +39,8 @@ function App() {
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
         </BrowserRouter>
+      </MotionConfig>
+      </LazyMotion>
       </PrefsProvider>
       </GroupProvider>
       </ToastProvider>

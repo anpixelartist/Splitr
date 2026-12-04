@@ -1,14 +1,20 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
+import { AnimatePresence, m } from 'motion/react';
+import { useAnimate } from 'motion/react-mini';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useGroup, DELETE_UNDO_MS } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
 import { useMarkSeenWhileOpen } from '../context/PrefsContext';
 import { recordGroupUse } from '../lib/groupUse';
-import { ArrowLeft, Receipt, Share2, Plus, Crown, Trash2, CheckCircle2, MoreVertical, LogOut, ChevronDown, SearchX, UserPlus, Loader2 } from 'lucide-react';
+import { ArrowLeft, Share2, Plus, Crown, Trash2, CheckCircle2, MoreHorizontal, LogOut, ChevronDown, ChevronRight, SearchX, UserPlus, Loader2, Copy, ArrowRight, X, Pencil, ShieldCheck, ShieldOff, Unlink } from 'lucide-react';
 import { calculateBalances, calculateSettlements, isSettled } from '../lib/settlement';
 import { AddExpenseModal } from '../components/AddExpenseModal';
 import { SettleModal } from '../components/SettleModal';
-import { BalanceCard } from '../components/BalanceCard';
+import { BalanceHero } from '../components/BalanceHero';
+import { ExpenseFeed } from '../components/ExpenseFeed';
+import { SegmentedControl } from '../components/SegmentedControl';
+import { PersonAvatar } from '../components/PersonAvatar';
+import { Sheet } from '../components/Sheet';
 import { useToast } from '../context/ToastContext';
 import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
@@ -16,6 +22,15 @@ import { effectiveStatus, allowedActions } from '../lib/payments';
 import { ledger } from '../lib/ledger';
 import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
 import { isExpenseSource, type Expense, type PaymentStatus, type SettlementRecord } from '../types';
+
+/** `value`, except that while `hold` is true it stays at what it was when holding began */
+function useHeldWhile<T>(value: T, hold: boolean): T {
+  const [held, setHeld] = useState(value);
+  if (!hold && held !== value) setHeld(value);
+  return hold ? held : value;
+}
+
+const sheetItem = 'w-full flex items-center gap-3 px-4 py-3.5 text-left font-medium text-gray-900 hover:bg-gray-200/60 active:bg-gray-200 transition-colors disabled:opacity-50 disabled:hover:bg-transparent';
 
 export const GroupDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -28,7 +43,7 @@ export const GroupDetails: React.FC = () => {
     joinGroup,
     getMemberName,
     setCurrentGroupId,
-    expenses,
+    expenses: liveExpenses,
     settlementRecords,
     getUsersInGroup,
     isAdmin,
@@ -59,8 +74,14 @@ export const GroupDetails: React.FC = () => {
   const sharedSource = (location.state as { source?: unknown } | null)?.source;
   const [openExpense, setOpenExpense] = useState<Expense | null>(null);
   const [isSettleOpen, setIsSettleOpen] = useState(false);
+  // While an expense sheet is open the page behind it keeps showing what it
+  // showed, so the new row sliding in and the balance rolling happen in view
+  // once the sheet closes, not hidden underneath it.
+  const expenses = useHeldWhile(liveExpenses, isAddExpenseOpen || openExpense !== null);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Long press (or ⋯) on an expense, and tapping a person, open these sheets
+  const [expenseActions, setExpenseActions] = useState<Expense | null>(null);
+  const [personActions, setPersonActions] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -257,12 +278,11 @@ export const GroupDetails: React.FC = () => {
       </button>
     ));
 
-  const handleDeleteExpense = async (expenseId: string) => {
-    if (confirmDeleteId !== expenseId) { setConfirmDeleteId(expenseId); return; }
-    await deleteExpense(expenseId);
-    setConfirmDeleteId(null);
-    showToast('Expense deleted', 'success', {
-      action: { label: 'Undo', onClick: () => undoDeleteExpense(expenseId) },
+  // No "are you sure?": the row folds away and Undo is offered instead
+  const handleDeleteExpense = async (expense: Expense) => {
+    await deleteExpense(expense.id);
+    showToast(`Deleted “${expense.description}”`, 'success', {
+      action: { label: 'Undo', onClick: () => undoDeleteExpense(expense.id) },
       duration: DELETE_UNDO_MS,
     });
   };
@@ -289,6 +309,39 @@ export const GroupDetails: React.FC = () => {
     await deleteGroup();
     navigate('/');
   };
+
+  // ── Layout helpers. Hooks, so before the early returns below ──────────────
+
+  // Day headers in the expense list stick just under the page header
+  const [headerEl, setHeaderEl] = useState<HTMLElement | null>(null);
+  const [headerH, setHeaderH] = useState(0);
+  useLayoutEffect(() => {
+    if (!headerEl) return;
+    const update = () => setHeaderH(headerEl.offsetHeight);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(headerEl);
+    return () => ro.disconnect();
+  }, [headerEl]);
+
+  // Phones: the newly chosen tab slides in from the side it lives on
+  const [panels, animatePanels] = useAnimate();
+  const firstTab = useRef(true);
+  useEffect(() => {
+    if (firstTab.current) { firstTab.current = false; return; }
+    if (!panels.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const from = activeTab === 'balances' ? 18 : -18;
+    animatePanels(
+      `[data-panel="${activeTab}"]`,
+      { opacity: [0, 1], transform: [`translateX(${from}px)`, 'translateX(0)'] },
+      { duration: 0.32, ease: [0.32, 0.72, 0, 1] },
+    );
+  }, [activeTab, animatePanels, panels]);
+
+  const nameOf = useCallback(
+    (uid: string) => groupUsers.find(u => u.id === uid)?.name ?? getMemberName(uid),
+    [groupUsers, getMemberName],
+  );
 
   if (currentGroupStatus === 'not-found') {
     return (
@@ -371,299 +424,286 @@ export const GroupDetails: React.FC = () => {
     );
   }
 
+  const myBalance = balances[user?.uid || '']?.netBalance || 0;
+  const permissions = { memberUids: currentGroup.members, isAdmin };
+  const toConfirm = pendingPayments.filter(r => allowedActions(r, user?.uid ?? '', permissions).includes('confirmed')).length;
+  const people = memberCount(currentGroup);
+
+  const claimChoices = unclaimedParticipants(currentGroup.participants, currentGroup.claims);
+  const showClaimBanner = !claimBannerDismissed && claimChoices.length > 0
+    && currentGroup.createdBy !== user?.uid // the creator added these names
+    && !claimedBy(currentGroup.claims, user?.uid ?? '');
+
+  const hero = (
+    <BalanceHero
+      balance={myBalance}
+      groupSpend={groupSpend}
+      yourShare={yourShare}
+      currency={currency}
+      canSettle={settlementPlan.length > 0}
+      onSettle={() => setIsSettleOpen(true)}
+      toConfirm={toConfirm}
+      onReview={() => {
+        setActiveTab('balances');
+        requestAnimationFrame(() => document.getElementById('pending-payments')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+      }}
+    />
+  );
+
+  const sectionTitle = 'px-4 pb-1.5 text-[0.8125rem] font-semibold uppercase tracking-wide text-gray-500';
+  const insetList = 'bg-surface rounded-[1.375rem] overflow-hidden divide-y divide-gray-200/70';
+
+  // Who can do what to a person (admins only): make or revoke admin, unlink a claim
+  const personMenu = (uid: string) => {
+    const memberIsAdmin = isMemberAdmin(uid);
+    const claimedId = isFirebaseMember(uid) ? claimedBy(currentGroup.claims, uid) : undefined;
+    const claimedName = claimedId ? currentGroup.participants?.find(p => p.id === claimedId)?.name : undefined;
+    return {
+      canAdmin: isAdmin && isFirebaseMember(uid) && uid !== user?.uid,
+      memberIsAdmin,
+      isLastAdmin: memberIsAdmin && (currentGroup.admins?.length ?? 0) <= 1,
+      claimedId,
+      claimedName,
+      canUnlink: isAdmin && !!claimedId && !!claimedName,
+    };
+  };
+
   return (
-    <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto min-h-screen bg-gray-50 flex flex-col relative">
-      <header className="glass border-b border-gray-200/70 sticky top-0 z-10">
-        <div className="p-4 flex items-center justify-between">
-          <button onClick={() => navigate('/')} className="p-2 -ml-2 rounded-full hover:bg-gray-100" aria-label="Back">
-            <ArrowLeft className="w-6 h-6 text-gray-700" />
-          </button>
-          <div className="flex-1 text-center">
-            <h1 className="text-xl font-bold text-gray-900">{currentGroup.name}</h1>
-            <p className="text-xs text-gray-500 font-mono">
-              Code: {currentGroup.id}
-              {isAdmin && <span className="ml-2 text-amber-500 font-medium not-mono">· Admin</span>}
-            </p>
-          </div>
-          <div className="flex items-center gap-1 -mr-1">
-            <button onClick={handleShare} className="p-2 rounded-full hover:bg-gray-100 text-blue-600 dark:text-blue-400" aria-label="Invite people">
+    <div className="min-h-screen" style={{ '--group-header-h': `${headerH}px` } as React.CSSProperties}>
+      {/* ── Header: back, name, invite, menu; tabs on phones ── */}
+      <header ref={setHeaderEl} className="sticky top-0 z-20 bg-[rgb(var(--page)/0.82)] backdrop-blur-xl backdrop-saturate-150">
+        <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-2 lg:px-6 pt-[env(safe-area-inset-top)]">
+          <div className="h-14 flex items-center gap-1">
+            <button onClick={() => navigate('/')} className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-gray-200/60 text-blue-600 dark:text-blue-400" aria-label="Back to groups">
+              <ArrowLeft className="w-[1.375rem] h-[1.375rem]" />
+            </button>
+            <div className="flex-1 min-w-0 text-center px-1">
+              <h1 className="text-[1.0625rem] font-semibold text-gray-900 truncate leading-tight">{currentGroup.name}</h1>
+              <p className="text-xs text-gray-500 leading-tight mt-0.5">
+                {people} {people === 1 ? 'person' : 'people'}
+                {isAdmin && <span className="text-amber-600 dark:text-amber-400"> · you're admin</span>}
+              </p>
+            </div>
+            <button onClick={handleShare} className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-gray-200/60 text-blue-600 dark:text-blue-400" aria-label="Invite people">
               <Share2 className="w-5 h-5" />
             </button>
-            <button
-              onClick={() => setShowGroupMenu(true)}
-              className="p-2 rounded-full hover:bg-gray-100 text-gray-500"
-              aria-label="Group options"
-            >
-              <MoreVertical className="w-5 h-5" />
+            <button onClick={() => setShowGroupMenu(true)} className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-gray-200/60 text-blue-600 dark:text-blue-400" aria-label="Group options">
+              <MoreHorizontal className="w-[1.375rem] h-[1.375rem]" />
             </button>
           </div>
-        </div>
-        {/* iOS-style segmented control: the white thumb slides under the active tab */}
-        <div className="px-4 pb-3 lg:hidden">
-          <div role="tablist" className="relative grid grid-cols-2 rounded-[0.6rem] bg-gray-200/70 p-0.5">
-            <div
-              aria-hidden="true"
-              className={`absolute inset-y-0.5 left-0.5 w-[calc(50%-0.125rem)] rounded-[0.5rem] bg-surface shadow-[0_1px_3px_rgb(0_0_0/0.12)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                activeTab === 'balances' ? 'translate-x-full' : ''
-              }`}
+          <div className="px-2 pb-2.5 lg:hidden">
+            <SegmentedControl
+              label="Show"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                { value: 'expenses', label: 'Expenses', controls: 'panel-expenses' },
+                { value: 'balances', label: 'Balances', badge: toConfirm, controls: 'panel-balances' },
+              ]}
             />
-            {(['expenses', 'balances'] as const).map(tab => (
-              <button
-                key={tab}
-                role="tab"
-                aria-selected={activeTab === tab}
-                className={`relative py-1.5 text-[0.8125rem] font-semibold capitalize transition-colors ${
-                  activeTab === tab ? 'text-gray-900' : 'text-gray-500'
-                }`}
-                onClick={() => setActiveTab(tab)}
-              >
-                {tab}
-              </button>
-            ))}
           </div>
         </div>
       </header>
 
-      <main className="flex-1 p-4 lg:p-8">
+      <main className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-4 lg:px-8 pt-2 pb-32">
         {/* Joined as a new person while a placeholder with your name exists */}
-        {(() => {
-          const choices = unclaimedParticipants(currentGroup.participants, currentGroup.claims);
-          const show = !claimBannerDismissed && choices.length > 0
-            && currentGroup.createdBy !== user?.uid // the creator added these names
-            && !claimedBy(currentGroup.claims, user?.uid ?? '');
-          if (!show) return null;
-          return (
-            <div className="anim-fade-in mb-4 bg-blue-50 border border-blue-200 rounded-xl p-4">
-              <p className="font-semibold text-gray-900">Are you one of these people?</p>
-              <p className="text-sm text-gray-600 mt-0.5">
-                They were added by name before you joined. Picking yourself moves their share of expenses to you.
-              </p>
-              <div className="flex flex-wrap gap-2 mt-3">
-                {choices.map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => handleClaim(p)}
-                    className="px-3 py-1.5 rounded-lg bg-surface border border-blue-200 text-sm font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100"
-                  >
-                    I'm {p.name}
+        <AnimatePresence initial={false}>
+          {showClaimBanner && (
+            <m.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="mb-3 bg-surface rounded-[1.375rem] p-4">
+                <p className="font-semibold text-gray-900">Are you one of these people?</p>
+                <p className="text-sm text-gray-500 mt-0.5">
+                  They were added by name before you joined. Picking yourself moves their share of expenses to you.
+                </p>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {claimChoices.map(p => (
+                    <button
+                      key={p.id}
+                      onClick={() => handleClaim(p)}
+                      className="px-3.5 py-1.5 rounded-full bg-blue-50 text-sm font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+                    >
+                      I'm {p.name}
+                    </button>
+                  ))}
+                  <button onClick={dismissClaimBanner} className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700">
+                    None of these
                   </button>
-                ))}
-                <button onClick={dismissClaimBanner} className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700">
-                  None of these
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8 lg:items-start">
-          {/* Phones show one tab at a time; laptops show both columns */}
-          <div className={`space-y-3 ${activeTab === 'expenses' ? '' : 'hidden'} lg:block`}>
-            <h3 className="hidden lg:block text-sm font-bold text-gray-500 uppercase tracking-wider">Expenses</h3>
-
-            {/* ── All-settled banner ─────────────────────────────────────── */}
-            {isGroupSettled && (
-              <div className="anim-fade-in relative overflow-hidden rounded-2xl border border-green-200 bg-gradient-to-br from-green-50 to-emerald-50 p-4 flex items-center gap-3 shadow-sm">
-                {/* subtle ring decoration */}
-                <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-green-200/40 pointer-events-none" />
-                <div className="absolute -right-2 -bottom-4 w-16 h-16 rounded-full bg-emerald-200/30 pointer-events-none" />
-                <div className="anim-pop-in w-11 h-11 bg-green-500 rounded-full flex items-center justify-center shadow-md shadow-green-200 shrink-0 z-10">
-                  <CheckCircle2 className="w-6 h-6 text-white" strokeWidth={2.5} />
                 </div>
-                <div className="z-10">
-                  <p className="font-bold text-green-800 dark:text-green-300 text-base leading-tight">All Settled Up!</p>
-                  <p className="text-xs text-green-600 dark:text-green-400 mt-0.5">
-                    {confirmedPayments.length} payment{confirmedPayments.length !== 1 ? 's' : ''} recorded
-                    {' · '}{formatDate(confirmedPayments[0].createdAt)}
+              </div>
+            </m.div>
+          )}
+        </AnimatePresence>
+
+        {/* Phones: where I stand stays on top of both tabs */}
+        <div className="lg:hidden mb-1">{hero}</div>
+
+        <div ref={panels} className="lg:grid lg:grid-cols-[minmax(0,1fr)_23rem] lg:gap-8 lg:items-start">
+          {/* ── Expenses ── */}
+          <div id="panel-expenses" role="tabpanel" aria-label="Expenses" data-panel="expenses" className={`${activeTab === 'expenses' ? '' : 'hidden'} lg:block`}>
+            {isGroupSettled && (
+              <div className="anim-fade-in-up mt-3 flex items-center gap-3 rounded-[1.375rem] bg-green-50 px-4 py-3">
+                <span className="anim-pop-in w-8 h-8 rounded-full bg-green-500 flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-5 h-5 text-white" strokeWidth={2.5} aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-semibold text-green-800 dark:text-green-300 leading-tight">All settled up</p>
+                  <p className="text-xs text-green-700/80 dark:text-green-400/80 mt-0.5">
+                    {confirmedPayments.length} payment{confirmedPayments.length !== 1 ? 's' : ''} · last on {formatDate(lastSettledAt ?? confirmedPayments[0].createdAt)}
                   </p>
                 </div>
               </div>
             )}
-
-            {expenses.length > 0 && !isGroupSettled && (
-              <p className="text-xs text-center text-gray-400">Tap an expense to see or edit it</p>
-            )}
-
-            {expenses.length === 0 ? (
-              <div className="text-center py-12 text-gray-400">
-                <Receipt className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                <p>No expenses yet. Add one to get started!</p>
-              </div>
-            ) : (
-              expenses.map(expense => {
-                const isConfirming = confirmDeleteId === expense.id;
-                const expSettled = isExpenseSettled(expense);
-                return (
-                  <div
-                    key={expense.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Open ${expense.description}`}
-                    onClick={() => { if (!isConfirming) setOpenExpense(expense); }}
-                    onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); setOpenExpense(expense); } }}
-                    className={`p-4 rounded-xl border shadow-sm transition-all cursor-pointer hover:border-blue-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                      isConfirming
-                        ? 'border-red-300 bg-red-50'
-                        : expSettled
-                        ? 'bg-green-50/50 border-green-200 border-l-4 border-l-green-400'
-                        : 'bg-surface'
-                    }`}
-                  >
-                    <div className="flex justify-between items-start mb-1">
-                      <h3 className="font-semibold text-gray-800 flex-1 mr-2">{expense.description}</h3>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-bold text-gray-900">{money(expense.amount)}</span>
-                        {isAdmin && (
-                          isConfirming ? (
-                            <div className="flex flex-col items-end gap-1" onClick={e => e.stopPropagation()}>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="text-xs px-2 py-1 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-100"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteExpense(expense.id)}
-                                  className="text-xs px-2 py-1 rounded-lg bg-red-600 text-white hover:bg-red-700"
-                                >
-                                  Delete
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={e => { e.stopPropagation(); handleDeleteExpense(expense.id); }}
-                              className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                              aria-label={`Delete ${expense.description}`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )
-                        )}
-                      </div>
-                    </div>
-                    <div className="text-sm text-gray-500 flex justify-between items-center">
-                      <span>Paid by {expense.paidBy === user?.uid ? 'you' : getUserName(expense.paidBy)}</span>
-                      <span>{formatDate(expense.createdAt)}</span>
-                    </div>
-                    {expense.createdBy && expense.createdBy !== expense.paidBy && (
-                      <p className="text-xs text-gray-400 mt-0.5">
-                        Added by {expense.createdBy === user?.uid ? 'you' : getUserName(expense.createdBy)}
-                      </p>
-                    )}
-                    {ignoredExpenseIds.has(expense.id) && (
-                      <p className="text-xs text-red-600 dark:text-red-400 mt-1">
-                        Not counted: the shares don't add up to the total, or it names someone outside the group. An admin can fix or delete it.
-                      </p>
-                    )}
-                    {expense.editedBy && (
-                      <p className="text-xs text-gray-400 mt-0.5">
-                        Edited by {expense.editedBy === user?.uid ? 'you' : getUserName(expense.editedBy)}
-                        {expense.editedAt && <> · {formatDate(expense.editedAt, undefined, false)}</>}
-                      </p>
-                    )}
-                    {/* Settled badge */}
-                    {expSettled && !isConfirming && (
-                      <div className="flex items-center gap-1 mt-2 pt-2 border-t border-green-100">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />
-                        <span className="text-xs font-semibold text-green-600 dark:text-green-400">Settled</span>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-          <div className={`space-y-6 ${activeTab === 'balances' ? '' : 'hidden'} lg:block`}>
-            {/* Your Balance */}
-            <section>
-              <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-3">Your Balance</h3>
-              <BalanceCard
-                balance={balances[user?.uid || '']?.netBalance || 0}
-                groupSpend={groupSpend}
-                yourShare={yourShare}
-                currency={currency}
+            <div className="mt-2">
+              <ExpenseFeed
+                key={currentGroup.id}
+                expenses={expenses}
+                uid={user?.uid}
+                nameOf={nameOf}
+                money={money}
+                isSettled={isExpenseSettled}
+                notCounted={ignoredExpenseIds}
+                canDelete={isAdmin}
+                onOpen={setOpenExpense}
+                onActions={setExpenseActions}
               />
+            </div>
+          </div>
 
-              {/* Payments waiting for the receiver: not in the balance yet */}
-              {pendingPayments.length > 0 && (
-                <div className="mt-3 space-y-2">
-                  {pendingPayments.map(r => (
-                    <div key={r.id} className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm">
-                      <p className="text-gray-800">
-                        {r.to === user?.uid ? (
-                          <><strong>{getUserName(r.from)}</strong> paid you <strong>{money(r.amount)}</strong>?</>
-                        ) : (
-                          <><strong>{money(r.amount)}</strong> from {nameOrYou(r.from)} to {nameOrYou(r.to)} is pending</>
-                        )}
-                      </p>
-                      <p className="text-xs text-gray-500 mt-0.5">
-                        {r.to === user?.uid
-                          ? `Recorded by ${nameOrYou(r.recordedBy ?? '')}. It counts once you confirm, or in 7 days.`
-                          : `Waiting for ${getUserName(r.to)} to confirm. Recorded by ${nameOrYou(r.recordedBy ?? '')}.`}
-                      </p>
-                      {paymentButtons(r).length > 0 && <div className="flex gap-2 mt-2">{paymentButtons(r)}</div>}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+          {/* ── Balances ── */}
+          <div id="panel-balances" role="tabpanel" aria-label="Balances" data-panel="balances" className={`space-y-6 pt-3 lg:pt-0 ${activeTab === 'balances' ? '' : 'hidden'} lg:block`}>
+            <div className="hidden lg:block">{hero}</div>
 
-            {/* Settlement Plan */}
+            {/* Payments waiting for the receiver: not in the balance yet */}
+            {pendingPayments.length > 0 && (
+              <section id="pending-payments" className="scroll-mt-40">
+                <h2 className={sectionTitle}>Waiting for confirmation</h2>
+                <ul className={insetList}>
+                  {pendingPayments.map(r => {
+                    const buttons = paymentButtons(r);
+                    return (
+                      <li key={r.id} className="p-4">
+                        <div className="flex items-center gap-3">
+                          <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+                          <p className="flex-1 min-w-0 text-[0.9375rem] text-gray-900">
+                            {r.to === user?.uid
+                              ? <><strong className="font-semibold">{getUserName(r.from)}</strong> says they paid you</>
+                              : <>{nameOrYou(r.from, 'You')} paid {nameOrYou(r.to)}</>}
+                          </p>
+                          <span className="font-semibold tabular-nums text-gray-900">{money(r.amount)}</span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1 pl-5">
+                          {r.to === user?.uid
+                            ? 'It counts once you confirm, or by itself in 7 days.'
+                            : `Waiting for ${getUserName(r.to)} to confirm.`}
+                        </p>
+                        {buttons.length > 0 && <div className="flex gap-2 mt-2.5 pl-5">{buttons}</div>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
+            {/* Who pays whom */}
             <section>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider">Settlement Plan</h3>
+              <div className="flex items-end justify-between">
+                <h2 className={sectionTitle}>Settle up</h2>
                 {settlementPlan.length > 0 && (
-                  <button
-                    onClick={() => setIsSettleOpen(true)}
-                    className="text-sm font-semibold text-green-700 dark:text-green-300 bg-green-100 hover:bg-green-200 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    Settle Up
+                  <button onClick={() => setIsSettleOpen(true)} className="mb-1 mr-2 text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+                    Record a payment
                   </button>
                 )}
               </div>
               {settlementPlan.length === 0 ? (
-                isGroupSettled ? (
-                  <div className="anim-fade-in bg-green-50 border border-green-200 p-5 rounded-xl text-center shadow-sm">
-                    <div className="anim-pop-in w-10 h-10 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-2 shadow-md shadow-green-200">
-                      <CheckCircle2 className="w-5 h-5 text-white" strokeWidth={2.5} />
-                    </div>
-                    <p className="font-semibold text-green-800 dark:text-green-300">All settled up!</p>
-                    <p className="text-xs text-green-600 dark:text-green-400 mt-0.5">Every expense has been paid off</p>
-                  </div>
-                ) : (
-                  <div className="bg-surface p-5 rounded-xl border text-center shadow-sm">
-                    <p className="font-medium text-gray-600">No pending payments</p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      {expenses.length === 0
-                        ? 'Add an expense to start tracking'
-                        : 'Add more expenses to split with the group'}
-                    </p>
-                  </div>
-                )
-              ) : (
-                <div className="space-y-2">
-                  {settlementPlan.map(s => (
-                    <div key={`${s.from}-${s.to}`} className="bg-surface p-4 rounded-xl border shadow-sm flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center font-bold text-gray-600 text-xs">
-                          {getUserName(s.from).charAt(0)}
-                        </div>
-                        <div className="text-sm">
-                          <span className="font-semibold">{s.from === user?.uid ? 'You' : getUserName(s.from)}</span>
-                          <span className="text-gray-500 mx-1">{s.from === user?.uid ? 'owe' : 'owes'}</span>
-                          <span className="font-semibold">{s.to === user?.uid ? 'you' : getUserName(s.to)}</span>
-                        </div>
-                      </div>
-                      <span className="font-bold text-gray-900">{money(s.amount)}</span>
-                    </div>
-                  ))}
+                <div className="bg-surface rounded-[1.375rem] px-4 py-5 text-center">
+                  <p className="font-medium text-gray-700">{isGroupSettled ? 'Everyone is settled up' : 'Nobody owes anything'}</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {expenses.length === 0 ? 'Add an expense to start tracking' : 'New expenses will show who pays whom here'}
+                  </p>
                 </div>
+              ) : (
+                <ul className={insetList}>
+                  <AnimatePresence initial={false}>
+                    {settlementPlan.map(t => {
+                      const involvesMe = t.from === user?.uid || t.to === user?.uid;
+                      return (
+                        <m.li
+                          key={`${t.from}-${t.to}`}
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          className="overflow-hidden"
+                        >
+                          <div className={`flex items-center gap-2.5 px-4 py-3 ${involvesMe ? 'bg-blue-50/60' : ''}`}>
+                            <PersonAvatar id={t.from} name={getUserName(t.from)} size="sm" />
+                            <ArrowRight className="w-3.5 h-3.5 text-gray-400 shrink-0" aria-hidden="true" />
+                            <PersonAvatar id={t.to} name={getUserName(t.to)} size="sm" />
+                            <p className="flex-1 min-w-0 text-sm text-gray-700 truncate ml-1">
+                              <span className="font-semibold text-gray-900">{nameOrYou(t.from, 'You')}</span>
+                              {t.from === user?.uid ? ' pay ' : ' pays '}
+                              <span className="font-semibold text-gray-900">{nameOrYou(t.to)}</span>
+                            </p>
+                            <span className="font-semibold tabular-nums text-gray-900">{money(t.amount)}</span>
+                          </div>
+                        </m.li>
+                      );
+                    })}
+                  </AnimatePresence>
+                </ul>
               )}
             </section>
 
-            {/* Settled Payments History — collapsible, latest 5 shown */}
+            {/* People */}
+            <section>
+              <h2 className={sectionTitle}>People</h2>
+              <ul className={insetList}>
+                {groupUsers.map(u => {
+                  const isMe = u.id === user?.uid;
+                  const bal = balances[u.id]?.netBalance || 0;
+                  const m = personMenu(u.id);
+                  const hasMenu = m.canAdmin || m.canUnlink;
+                  const body = (
+                    <>
+                      <PersonAvatar id={u.id} name={u.name} />
+                      <span className="flex-1 min-w-0">
+                        <span className="flex items-center gap-1.5">
+                          <span className="font-medium text-gray-900 truncate">{u.name}{isMe && <span className="text-gray-500 font-normal"> (you)</span>}</span>
+                          {m.memberIsAdmin && <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-label="Admin" />}
+                        </span>
+                        {/* Only when it tells you something */}
+                        {(!isFirebaseMember(u.id) || (m.claimedName && m.claimedName !== u.name)) && (
+                          <span className="block text-xs text-gray-500 truncate">
+                            {!isFirebaseMember(u.id) ? 'Not on Splitr yet' : `Was “${m.claimedName}”`}
+                          </span>
+                        )}
+                      </span>
+                      <span className={`text-sm font-semibold tabular-nums shrink-0 ${bal > 0 ? 'text-green-600 dark:text-green-400' : bal < 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-400 font-normal'}`}>
+                        {bal === 0 ? 'settled' : `${bal > 0 ? '+' : '−'}${money(Math.abs(bal))}`}
+                      </span>
+                      {hasMenu && <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" aria-hidden="true" />}
+                    </>
+                  );
+                  return (
+                    <li key={u.id}>
+                      {hasMenu ? (
+                        <button onClick={() => setPersonActions(u.id)} className="w-full text-left flex items-center gap-3 px-4 py-2.5 min-h-[3.25rem] hover:bg-gray-50 active:bg-gray-100 transition-colors" aria-label={`Manage ${u.name}`}>
+                          {body}
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-3 px-4 py-2.5 min-h-[3.25rem]">{body}</div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+
+            {/* Payment history: folded away, latest 5 first */}
             {settlementRecords.length > 0 && (
               <section>
                 <button
@@ -671,217 +711,187 @@ export const GroupDetails: React.FC = () => {
                     if (showHistory) setShowAllHistory(false);
                     setShowHistory(h => !h);
                   }}
-                  className="w-full flex items-center justify-between mb-3 group"
+                  aria-expanded={showHistory}
+                  className="w-full flex items-center justify-between pr-2 group"
                 >
-                  <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider">
-                    Settlement History
-                  </h3>
-                  <span className="flex items-center gap-1.5 text-sm text-gray-400 group-hover:text-gray-600">
-                    <span>{settlementRecords.length} payment{settlementRecords.length !== 1 ? 's' : ''}</span>
-                    <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${showHistory ? 'rotate-180' : ''}`} />
+                  <h2 className={sectionTitle}>Payment history</h2>
+                  <span className="mb-1.5 flex items-center gap-1 text-sm text-gray-500 group-hover:text-gray-700">
+                    {settlementRecords.length}
+                    <ChevronDown className={`w-4 h-4 transition-transform duration-300 ${showHistory ? 'rotate-180' : ''}`} />
                   </span>
                 </button>
-
-                {showHistory && (
-                  <div className="space-y-2">
-                    {(showAllHistory ? settlementRecords : settlementRecords.slice(0, 5)).map(r => {
-                      const status = counted.status.get(r.id) ?? effectiveStatus(r);
-                      const autoConfirmed = status === 'confirmed' && r.status === 'pending';
-                      const inactive = status === 'rejected' || status === 'cancelled';
-                      return (
-                        <div key={r.id} className={`bg-surface p-4 rounded-xl border shadow-sm ${inactive ? 'opacity-60' : ''}`}>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                                status === 'confirmed' ? 'bg-green-100' : status === 'pending' ? 'bg-amber-100' : 'bg-gray-100'
-                              }`}>
-                                <CheckCircle2 className={`w-4 h-4 ${
-                                  status === 'confirmed' ? 'text-green-600 dark:text-green-400' : 'text-gray-400'
-                                }`} />
+                <AnimatePresence initial={false}>
+                  {showHistory && (
+                    <m.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+                      className="overflow-hidden"
+                    >
+                      <ul className={insetList}>
+                        {(showAllHistory ? settlementRecords : settlementRecords.slice(0, 5)).map(r => {
+                          const status = counted.status.get(r.id) ?? effectiveStatus(r);
+                          const autoConfirmed = status === 'confirmed' && r.status === 'pending';
+                          const inactive = status === 'rejected' || status === 'cancelled';
+                          const buttons = status !== 'pending' ? paymentButtons(r) : [];
+                          return (
+                            <li key={r.id} className={`px-4 py-3 ${inactive ? 'opacity-60' : ''}`}>
+                              <div className="flex items-center gap-3">
+                                <span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${status === 'confirmed' ? 'bg-green-100' : status === 'pending' ? 'bg-amber-100' : 'bg-gray-100'}`}>
+                                  <CheckCircle2 className={`w-4 h-4 ${status === 'confirmed' ? 'text-green-600 dark:text-green-400' : 'text-gray-400'}`} aria-hidden="true" />
+                                </span>
+                                <div className="flex-1 min-w-0 text-sm">
+                                  <p className={`truncate ${inactive ? 'line-through text-gray-500' : 'text-gray-900'}`}>
+                                    <span className="font-semibold">{nameOrYou(r.from, 'You')}</span>
+                                    <span className="text-gray-500"> paid </span>
+                                    <span className="font-semibold">{nameOrYou(r.to)}</span>
+                                  </p>
+                                  <p className="text-xs text-gray-500 truncate">
+                                    {status === 'pending' ? 'Pending' : status === 'rejected' ? 'Rejected' : status === 'cancelled' ? 'Undone' : autoConfirmed ? 'Auto-confirmed' : 'Confirmed'}
+                                    {' · '}{formatDate(r.createdAt)}
+                                    {r.recordedBy && <> · by {nameOrYou(r.recordedBy)}</>}
+                                  </p>
+                                </div>
+                                <span className={`font-semibold tabular-nums shrink-0 ${inactive ? 'line-through text-gray-400' : 'text-gray-900'}`}>{money(r.amount)}</span>
                               </div>
-                              <div className="text-sm min-w-0">
-                                <p>
-                                  <span className={`font-semibold ${inactive ? 'line-through text-gray-500' : 'text-gray-800'}`}>{nameOrYou(r.from, 'You')}</span>
-                                  <span className="text-gray-400 mx-1">paid</span>
-                                  <span className={`font-semibold ${inactive ? 'line-through text-gray-500' : 'text-gray-800'}`}>{nameOrYou(r.to)}</span>
-                                </p>
-                                <p className="text-xs text-gray-400 mt-0.5">
-                                  {status === 'pending' ? 'Pending' : status === 'rejected' ? 'Rejected' : status === 'cancelled' ? 'Undone' : autoConfirmed ? 'Auto-confirmed' : 'Confirmed'}
-                                  {r.recordedBy && <> · recorded by {nameOrYou(r.recordedBy)}</>}
-                                  {r.decidedBy && inactive && <> · by {nameOrYou(r.decidedBy)}</>}
-                                </p>
-                              </div>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <p className={`font-bold ${inactive ? 'line-through text-gray-400' : 'text-gray-900'}`}>{money(r.amount)}</p>
-                              <p className="text-xs text-gray-400">{formatDate(r.createdAt)}</p>
-                            </div>
-                          </div>
-                          {status !== 'pending' && paymentButtons(r).length > 0 && (
-                            <div className="flex justify-end gap-2 mt-2">{paymentButtons(r)}</div>
-                          )}
-                        </div>
-                      );
-                    })}
-
-                    {settlementRecords.length > 5 && !showAllHistory && (
-                      <button
-                        onClick={() => setShowAllHistory(true)}
-                        className="w-full py-2.5 text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors"
-                      >
-                        Show all {settlementRecords.length} payments
-                      </button>
-                    )}
-                  </div>
-                )}
+                              {buttons.length > 0 && <div className="flex justify-end gap-2 mt-2">{buttons}</div>}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      {settlementRecords.length > 5 && !showAllHistory && (
+                        <button
+                          onClick={() => setShowAllHistory(true)}
+                          className="mt-2 w-full py-2.5 text-sm font-semibold text-blue-600 dark:text-blue-400 rounded-2xl hover:bg-gray-200/50 transition-colors"
+                        >
+                          Show all {settlementRecords.length} payments
+                        </button>
+                      )}
+                    </m.div>
+                  )}
+                </AnimatePresence>
               </section>
             )}
-
-            {/* Group Members */}
-            <section>
-              <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-3">Group Members</h3>
-              <div className="bg-surface rounded-xl border shadow-sm overflow-hidden divide-y">
-                {groupUsers.map(u => {
-                  const memberIsAdmin = isMemberAdmin(u.id);
-                  const memberIsFirebase = isFirebaseMember(u.id);
-                  const isMe = u.id === user?.uid;
-                  const isLastAdmin = memberIsAdmin && (currentGroup.admins?.length ?? 0) <= 1;
-                  const bal = balances[u.id]?.netBalance || 0;
-                  const claimedId = memberIsFirebase ? claimedBy(currentGroup.claims, u.id) : undefined;
-                  const claimedName = claimedId && currentGroup.participants?.find(p => p.id === claimedId)?.name;
-
-                  return (
-                    <div key={u.id} className="p-3 flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 dark:text-blue-300 flex items-center justify-center font-bold text-sm shrink-0">
-                        {u.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-medium text-gray-800 truncate">
-                            {u.name}{isMe && ' (You)'}
-                          </span>
-                          {memberIsAdmin && (
-                            <span title="Admin" aria-label="Admin" className="shrink-0">
-                              <Crown className="w-3.5 h-3.5 text-amber-500" />
-                            </span>
-                          )}
-                          {!memberIsFirebase && (
-                            <span className="text-xs text-gray-400 border border-gray-200 rounded px-1 whitespace-nowrap">not on Splitr yet</span>
-                          )}
-                          {claimedName && claimedName !== u.name && (
-                            <span className="text-xs text-gray-400 whitespace-nowrap">was “{claimedName}”</span>
-                          )}
-                        </div>
-                        <p className="text-xs text-gray-400 mt-0.5">
-                          {bal === 0 ? 'Settled' : (
-                            <span className={bal > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}>
-                              {bal > 0 ? '+' : '-'}{money(Math.abs(bal))}
-                            </span>
-                          )}
-                        </p>
-                      </div>
-                      {isAdmin && claimedId && claimedName && (
-                        <button
-                          onClick={() => handleUnlink(u.name, claimedId, claimedName)}
-                          className="text-xs px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 shrink-0"
-                          title={`Undo: ${u.name} is not ${claimedName}`}
-                        >
-                          Unlink
-                        </button>
-                      )}
-                      {isAdmin && memberIsFirebase && !isMe && (
-                        <button
-                          onClick={async () => {
-                            if (memberIsAdmin) {
-                              await demoteAdmin(u.id);
-                              showToast(`${u.name}'s admin role removed`);
-                            } else {
-                              await promoteToAdmin(u.id);
-                              showToast(`${u.name} is now an admin`);
-                            }
-                          }}
-                          disabled={memberIsAdmin && isLastAdmin}
-                          className={`text-xs px-2.5 py-1.5 rounded-lg border transition-colors shrink-0 ${
-                            memberIsAdmin
-                              ? 'border-amber-200 text-amber-600 dark:text-amber-400 hover:bg-amber-50 disabled:opacity-40'
-                              : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                          }`}
-                          title={memberIsAdmin && isLastAdmin ? "Can't remove the last admin" : undefined}
-                        >
-                          {memberIsAdmin ? 'Revoke admin' : 'Make admin'}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
           </div>
         </div>
       </main>
 
-      {/* Add Expense bar: takes real space at the end of the page and sticks to
-          the bottom while scrolling, so it can never cover the last rows */}
-      <div className="sticky bottom-0 z-20 glass border-t border-gray-200/70 px-4 lg:px-8 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] flex justify-center lg:justify-end">
-        <button
-          onClick={() => setIsAddExpenseOpen(true)}
-          className="bg-blue-600 text-white px-6 py-3.5 rounded-full shadow-lg shadow-blue-600/25 flex items-center gap-2 whitespace-nowrap font-semibold text-[1.0625rem] hover:bg-blue-700 transition-transform active:scale-95"
-        >
-          <Plus className="w-6 h-6" /> Add Expense
-        </button>
+      {/* ── Add expense: floats over the list instead of taking a bar ── */}
+      <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none">
+        <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-4 lg:px-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-center lg:justify-start">
+          <m.button
+            onClick={() => { setActiveTab('expenses'); setIsAddExpenseOpen(true); }}
+            whileTap={{ scale: 0.94 }}
+            whileHover={{ y: -1 }}
+            transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+            className="pointer-events-auto bg-blue-600 text-white pl-5 pr-6 h-[3.25rem] rounded-full shadow-[0_10px_30px_-8px_rgb(0_113_227/0.6)] flex items-center gap-2 whitespace-nowrap font-semibold text-[1.0625rem] hover:bg-blue-700"
+          >
+            <Plus className="w-[1.375rem] h-[1.375rem]" strokeWidth={2.5} aria-hidden="true" /> Add expense
+          </m.button>
+        </div>
       </div>
 
-      {/* ── Group menu sheet ─────────────────────────────────────────────────── */}
+      {/* ── Sheets ── */}
       {showGroupMenu && (
-        <div
-          className="anim-fade-in fixed inset-0 bg-black/40 z-50 flex items-end sm:items-center sm:p-4"
-          onClick={() => setShowGroupMenu(false)}
-        >
-          <div
-            className="bg-surface w-full max-w-md mx-auto sheet rounded-t-3xl sm:rounded-3xl overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="px-4 pt-4 pb-1">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{currentGroup.name}</p>
-            </div>
-            <div className="divide-y">
-              {/* Leave Group */}
-              <button
-                onClick={handleLeaveGroup}
-                className="w-full flex items-center gap-3 px-4 py-4 hover:bg-gray-50 text-left transition-colors"
-              >
-                <LogOut className="w-5 h-5 text-gray-500" />
-                <div>
-                  <p className="font-medium text-gray-800">Leave Group</p>
-                  <p className="text-xs text-gray-400">You'll need the group code to rejoin</p>
-                </div>
+        <Sheet title={currentGroup.name} showTitle={false} onClose={() => setShowGroupMenu(false)}>
+          <div className="px-5 pt-3 pb-4">
+            <p className="font-semibold text-gray-900 truncate">{currentGroup.name}</p>
+            <p className="text-sm text-gray-500">{people} {people === 1 ? 'person' : 'people'} · {currency}</p>
+          </div>
+          <div className="mx-4 rounded-2xl bg-gray-100 overflow-hidden divide-y divide-gray-200/80">
+            <button className={sheetItem} onClick={() => { setShowGroupMenu(false); handleShare(); }}>
+              <UserPlus className="w-5 h-5 text-gray-500" aria-hidden="true" /> Invite people
+            </button>
+            <button
+              className={sheetItem}
+              onClick={async () => {
+                setShowGroupMenu(false);
+                try { await navigator.clipboard.writeText(currentGroup.id); showToast('Group code copied'); }
+                catch { showToast(`Group code: ${currentGroup.id}`); }
+              }}
+            >
+              <Copy className="w-5 h-5 text-gray-500" aria-hidden="true" />
+              <span className="flex-1">Copy group code</span>
+              <span className="font-mono text-sm text-gray-500">{currentGroup.id}</span>
+            </button>
+          </div>
+          <div className="mx-4 mt-3 rounded-2xl bg-gray-100 overflow-hidden divide-y divide-gray-200/80">
+            <button className={sheetItem} onClick={handleLeaveGroup}>
+              <LogOut className="w-5 h-5 text-gray-500" aria-hidden="true" /> Leave group
+            </button>
+            {isAdmin && (
+              <button className={`${sheetItem} !text-red-600 dark:!text-red-400`} onClick={handleDeleteGroup}>
+                <Trash2 className="w-5 h-5" aria-hidden="true" /> Delete group
               </button>
+            )}
+          </div>
+        </Sheet>
+      )}
 
-              {/* Delete Group — admins only */}
-              {isAdmin && (
+      {expenseActions && (
+        <Sheet title={expenseActions.description} showTitle={false} onClose={() => setExpenseActions(null)}>
+          <div className="px-5 pt-3 pb-4">
+            <p className="font-semibold text-gray-900 truncate">{expenseActions.description}</p>
+            <p className="text-sm text-gray-500">
+              {nameOrYou(expenseActions.paidBy, 'You')} paid {money(expenseActions.amount)} · {formatDate(expenseActions.createdAt)}
+            </p>
+          </div>
+          <div className="mx-4 rounded-2xl bg-gray-100 overflow-hidden divide-y divide-gray-200/80">
+            <button className={sheetItem} onClick={() => { const e = expenseActions; setExpenseActions(null); setOpenExpense(e); }}>
+              <Pencil className="w-5 h-5 text-gray-500" aria-hidden="true" /> {expenseActions.createdBy === user?.uid || isAdmin ? 'Open and edit' : 'Open'}
+            </button>
+            {isAdmin && (
+              <button className={`${sheetItem} !text-red-600 dark:!text-red-400`} onClick={() => { const e = expenseActions; setExpenseActions(null); handleDeleteExpense(e); }}>
+                <Trash2 className="w-5 h-5" aria-hidden="true" /> Delete expense
+              </button>
+            )}
+          </div>
+        </Sheet>
+      )}
+
+      {personActions && (() => {
+        const u = groupUsers.find(x => x.id === personActions);
+        if (!u) return null;
+        const m = personMenu(u.id);
+        const close = () => setPersonActions(null);
+        return (
+          <Sheet title={u.name} showTitle={false} onClose={close}>
+            <div className="px-5 pt-3 pb-4 flex items-center gap-3">
+              <PersonAvatar id={u.id} name={u.name} />
+              <div className="min-w-0">
+                <p className="font-semibold text-gray-900 truncate">{u.name}</p>
+                <p className="text-sm text-gray-500">{m.memberIsAdmin ? 'Admin' : 'Member'}</p>
+              </div>
+            </div>
+            <div className="mx-4 rounded-2xl bg-gray-100 overflow-hidden divide-y divide-gray-200/80">
+              {m.canAdmin && (
                 <button
-                  onClick={handleDeleteGroup}
-                  className="w-full flex items-center gap-3 px-4 py-4 hover:bg-red-50 text-left transition-colors"
+                  className={sheetItem}
+                  disabled={m.memberIsAdmin && m.isLastAdmin}
+                  onClick={async () => {
+                    close();
+                    if (m.memberIsAdmin) { await demoteAdmin(u.id); showToast(`${u.name} is no longer an admin`); }
+                    else { await promoteToAdmin(u.id); showToast(`${u.name} is now an admin`); }
+                  }}
                 >
-                  <Trash2 className="w-5 h-5 text-red-500" />
-                  <div>
-                    <p className="font-medium text-red-600 dark:text-red-400">Delete Group</p>
-                    <p className="text-xs text-red-400">Permanently deletes all expenses · cannot be undone</p>
-                  </div>
+                  {m.memberIsAdmin
+                    ? <><ShieldOff className="w-5 h-5 text-gray-500" aria-hidden="true" /> {m.isLastAdmin ? "Can't remove the last admin" : 'Remove as admin'}</>
+                    : <><ShieldCheck className="w-5 h-5 text-gray-500" aria-hidden="true" /> Make admin</>}
                 </button>
               )}
-            </div>
-            <div className="p-3">
-              <button
-                onClick={() => setShowGroupMenu(false)}
-                className="w-full py-3 rounded-xl bg-gray-100 text-gray-600 font-medium hover:bg-gray-200 transition-colors"
-              >
-                Cancel
+              {m.canUnlink && m.claimedId && m.claimedName && (
+                <button className={sheetItem} onClick={() => { close(); handleUnlink(u.name, m.claimedId!, m.claimedName!); }}>
+                  <Unlink className="w-5 h-5 text-gray-500" aria-hidden="true" /> Unlink from “{m.claimedName}”
+                </button>
+              )}
+              <button className={sheetItem} onClick={close}>
+                <X className="w-5 h-5 text-gray-500" aria-hidden="true" /> Cancel
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </Sheet>
+        );
+      })()}
 
       {isAddExpenseOpen && (
         <AddExpenseModal
@@ -898,6 +908,7 @@ export const GroupDetails: React.FC = () => {
           readOnly={openExpense.createdBy !== user?.uid && !isAdmin}
           settledBefore={lastSettledAt !== null && openExpense.createdAt <= lastSettledAt}
           onClose={() => setOpenExpense(null)}
+          onDelete={isAdmin ? () => { const e = openExpense; setOpenExpense(null); handleDeleteExpense(e); } : undefined}
           users={groupUsers}
         />
       )}
