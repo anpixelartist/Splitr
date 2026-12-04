@@ -10,9 +10,11 @@ import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { calculateBalances, isSettled, validateExpense } from '../lib/settlement';
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
-import { initialStatus, countsTowardBalances } from '../lib/payments';
+import { initialStatus } from '../lib/payments';
+import { ledger } from '../lib/ledger';
 import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
 import { v4 as uuidv4 } from 'uuid';
+import { normaliseUpiId } from '../lib/upi';
 
 // ─── Firestore layout ────────────────────────────────────────────────────────
 //   groups/{groupId}                      group doc (members, admins, names…)
@@ -23,6 +25,8 @@ import { v4 as uuidv4 } from 'uuid';
 
 const groupDoc = (gid: string) => doc(db, 'groups', gid);
 const expensesCol = (gid: string) => collection(db, 'groups', gid, 'expenses');
+// Members' UPI IDs for Pay & split: one doc per member, readable by members only
+const payIdsCol = (gid: string) => collection(db, 'groups', gid, 'payIds');
 const settlementsCol = (gid: string) => collection(db, 'groups', gid, 'settlements');
 
 // ─── localStorage helpers ───────────────────────────────────────────────────
@@ -151,11 +155,14 @@ interface GroupContextType {
   getUsersInGroup: () => { id: string; name: string }[];
   /** Name for any uid/participant id, including members who have left. */
   getMemberName: (id: string) => string;
+  /** UPI IDs that members of the current group chose to share, by uid */
+  payIds: Record<string, string>;
 }
 
 const GroupContext = createContext<GroupContextType>({
   groups: [], currentGroup: null, currentGroupStatus: 'idle', setCurrentGroupId: () => {},
   expenses: [], settlementRecords: [], loading: true, isAdmin: false, isMember: false,
+  payIds: {},
   createGroup: async () => '',
   joinGroup: async () => 'error',
   claimParticipant: async () => {},
@@ -180,7 +187,7 @@ export const useGroup = () => useContext(GroupContext);
 // ─── Provider ────────────────────────────────────────────────────────────────
 
 export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, userName, hasDefaultName, updateUserName } = useAuth();
+  const { user, userName, hasDefaultName, updateUserName, upiId } = useAuth();
   const { showToast } = useToast();
   const uid = user?.uid;
 
@@ -369,6 +376,37 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [currentGroupId, uid, canListen, listenerRetry]);
 
+  // ── Members' UPI IDs (Pay & split) ─────────────────────────────────────────
+  const [payIds, setPayIds] = useState<Record<string, string>>({});
+  const [payIdsLoaded, setPayIdsLoaded] = useState(false);
+  useEffect(() => {
+    setPayIds({});
+    setPayIdsLoaded(false);
+    if (!isFirebaseConfigured || !currentGroupId || !uid || !canListen) return;
+    return onSnapshot(payIdsCol(currentGroupId), snap => {
+      const next: Record<string, string> = {};
+      for (const d of snap.docs) {
+        const id = normaliseUpiId(String(d.data().upiId ?? ''));
+        if (id) next[d.id] = id;
+      }
+      setPayIds(next);
+      if (!snap.metadata.fromCache) setPayIdsLoaded(true);
+    }, () => { /* not readable yet: no Pay buttons */ });
+  }, [currentGroupId, uid, canListen]);
+
+  // Share my UPI ID (from my private profile) with the group I'm looking at,
+  // or take it back when I've removed it
+  const payIdSyncs = useRef(new Set<string>());
+  useEffect(() => {
+    if (!payIdsLoaded || !currentGroupId || !uid || upiId === null) return;
+    if ((payIds[uid] ?? '') === upiId) return;
+    const attempt = `${currentGroupId}:${upiId}`;
+    if (payIdSyncs.current.has(attempt)) return; // don't retry-loop on failure
+    payIdSyncs.current.add(attempt);
+    const ref = doc(payIdsCol(currentGroupId), uid);
+    (upiId ? setDoc(ref, { upiId }) : deleteDoc(ref)).catch(() => {});
+  }, [payIdsLoaded, payIds, currentGroupId, uid, upiId]);
+
   // ── Keep my display name current in every group I'm in ────────────────────
   // Each group caches member names; this fixes them up after a rename.
   const nameSyncAttempts = useRef(new Set<string>());
@@ -432,8 +470,8 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const purgeGroup = async (gid: string, knownExpenses: Expense[], knownSettlements: SettlementRecord[]) => {
     let refs: DocumentReference[];
     try {
-      const [exp, sett] = await Promise.all([getDocs(expensesCol(gid)), getDocs(settlementsCol(gid))]);
-      refs = [...exp.docs.map(d => d.ref), ...sett.docs.map(d => d.ref)];
+      const [exp, sett, pay] = await Promise.all([getDocs(expensesCol(gid)), getDocs(settlementsCol(gid)), getDocs(payIdsCol(gid))]);
+      refs = [...exp.docs.map(d => d.ref), ...sett.docs.map(d => d.ref), ...pay.docs.map(d => d.ref)];
     } catch {
       refs = [
         ...knownExpenses.map(e => doc(expensesCol(gid), e.id)),
@@ -745,8 +783,8 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const leaveGroup = async (): Promise<boolean> => {
     if (!currentGroup || !uid) return false;
-    const counted = resolved.settlements.filter(r => countsTowardBalances(r));
-    const myBalance = calculateBalances(resolved.expenses, counted)[uid]?.netBalance ?? 0;
+    const counted = ledger(currentGroup, resolved.expenses, resolved.settlements);
+    const myBalance = calculateBalances(counted.expenses, counted.payments)[uid]?.netBalance ?? 0;
     if (!isSettled(myBalance)) return false;
 
     const gid = currentGroup.id;
@@ -760,6 +798,8 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const newAdmins = remainingAdmins.length > 0 ? remainingAdmins : otherMembers.slice(0, 1);
 
     removeGroupLocally(gid);
+    // Take my UPI ID back from the group (purging deletes it anyway)
+    if (isFirebaseConfigured && otherMembers.length > 0) deleteDoc(doc(payIdsCol(gid), uid)).catch(() => {});
 
     if (otherMembers.length === 0) {
       // Last member leaving — delete the whole group and its data
@@ -818,6 +858,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addExpense, updateExpense, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
       promoteToAdmin, demoteAdmin, deleteGroup, leaveGroup,
       getUsersInGroup, getMemberName,
+      payIds,
     }}>
       {children}
     </GroupContext.Provider>

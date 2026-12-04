@@ -18,6 +18,10 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+# Least privilege: the jobs only need to read the code
+permissions:
+  contents: read
+
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
@@ -38,8 +42,8 @@ jobs:
       # (docs/upi-capture/vision.md). Unset or anything else: off.
       VITE_UPI_SHARE: ${{ vars.VITE_UPI_SHARE }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -66,8 +70,8 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           key="$RUNNER_TEMP/firebase-sa.json"
+          trap 'rm -f "$key"' EXIT
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$key"
-          GOOGLE_APPLICATION_CREDENTIALS="$key" npx firebase-tools@15 deploy \
+          GOOGLE_APPLICATION_CREDENTIALS="$key" npx firebase deploy \
             --only hosting,firestore --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive \
             --message "Deploy ${GITHUB_SHA::7}"
-          rm -f "$key"

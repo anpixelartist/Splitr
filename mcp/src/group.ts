@@ -5,7 +5,7 @@
 import type { Expense, Group, SettlementRecord } from '../../src/types';
 import { calculateBalances, calculateSettlements, isSettled } from '../../src/lib/settlement';
 import { applyClaims, resolveId, groupPeople } from '../../src/lib/claims';
-import { countsTowardBalances, effectiveStatus } from '../../src/lib/payments';
+import { ledger } from '../../src/lib/ledger';
 import { DEFAULT_CURRENCY, currencyDigits, formatMoney } from '../../src/lib/money';
 import type { Doc, Firestore } from './firestore';
 
@@ -73,12 +73,17 @@ export function nameOf(g: Group, rawId: string, uid: string, myName?: string): s
 export const namer = (g: Group, uid: string) => (id: string) =>
   resolveId(g.claims, id) === uid ? 'you' : nameOf(g, id, uid);
 
+/**
+ * Balances and the settle-up plan from what counts (src/lib/ledger.ts, the
+ * same checks as the app): `status` says what each payment means now, and
+ * `ignored` lists expenses Splitr couldn't have saved.
+ */
 export function summarize(data: GroupData, now = Date.now()) {
-  const confirmed = data.settlements.filter(r => countsTowardBalances(r, now));
-  const pending = data.settlements.filter(r => effectiveStatus(r, now) === 'pending');
-  const balances = calculateBalances(data.expenses, confirmed);
+  const counted = ledger(data.group, data.expenses, data.settlements, now);
+  const pending = data.settlements.filter(r => counted.status.get(r.id) === 'pending');
+  const balances = calculateBalances(counted.expenses, counted.payments);
   const plan = calculateSettlements(balances);
-  return { balances, plan, pending };
+  return { balances, plan, pending, status: counted.status, expenses: counted.expenses, ignored: counted.ignoredExpenses };
 }
 
 export const myNet = (balances: ReturnType<typeof calculateBalances>, uid: string) =>
