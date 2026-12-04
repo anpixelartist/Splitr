@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { useGroup, DELETE_UNDO_MS } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
 import { ArrowLeft, Receipt, Share2, Plus, Crown, Trash2, CheckCircle2, MoreVertical, LogOut, ChevronDown, SearchX, UserPlus, Loader2 } from 'lucide-react';
@@ -12,7 +12,7 @@ import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
 import { effectiveStatus, allowedActions, countsTowardBalances } from '../lib/payments';
 import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
-import type { Expense, PaymentStatus, SettlementRecord } from '../types';
+import { isExpenseSource, type Expense, type PaymentStatus, type SettlementRecord } from '../types';
 
 export const GroupDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -50,6 +50,9 @@ export const GroupDetails: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   // ?add=1&amount=…&desc=… (from /add or a shared receipt) opens Add Expense filled in
   const [prefill, setPrefill] = useState<Prefill | undefined>(undefined);
+  // The share page passes the receipt's hashed reference in navigation state, never in the link
+  const location = useLocation();
+  const sharedSource = (location.state as { source?: unknown } | null)?.source;
   const [openExpense, setOpenExpense] = useState<Expense | null>(null);
   const [isSettleOpen, setIsSettleOpen] = useState(false);
   const [showGroupMenu, setShowGroupMenu] = useState(false);
@@ -78,10 +81,10 @@ export const GroupDetails: React.FC = () => {
   const wantsAdd = searchParams.get('add') === '1';
   useEffect(() => {
     if (!wantsAdd || !isMember || !currentGroup) return;
-    setPrefill(readPrefill(searchParams));
+    setPrefill({ ...readPrefill(searchParams), ...(isExpenseSource(sharedSource) ? { source: sharedSource } : {}) });
     setIsAddExpenseOpen(true);
     setSearchParams({}, { replace: true });
-  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams]);
+  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams, sharedSource]);
 
   // getUsersInGroup is now synchronous — reads from group.memberNames, no Firestore
   const groupUsers = useMemo(() => getUsersInGroup(), [getUsersInGroup]);

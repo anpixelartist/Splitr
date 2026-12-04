@@ -276,6 +276,30 @@ describe('expenses', () => {
     await assertFails(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 's5'), { ...expense('s5', 'bob'), split: 'shares' }));
   });
 
+  it('can say they came from a UPI receipt, by app and reference hash only', async () => {
+    const source = { kind: 'upi', app: 'phonepe', refHash: 'a'.repeat(64) };
+    const add = (id: string, src: unknown) =>
+      setDoc(doc(as('bob'), 'groups', GID, 'expenses', id), { ...expense(id, 'bob'), source: src });
+    await assertSucceeds(add('u1', source));
+    await assertSucceeds(add('u2', { ...source, app: 'other' }));
+    await assertFails(add('u3', { ...source, ref: '600000000001' }));          // the reference itself
+    await assertFails(add('u4', { ...source, refHash: '600000000001' }));      // not a hash
+    await assertFails(add('u5', { ...source, refHash: 'A'.repeat(64) }));      // not lowercase hex
+    await assertFails(add('u6', { ...source, app: 'evilpay' }));
+    await assertFails(add('u7', { ...source, kind: 'sms' }));
+    await assertFails(add('u8', { kind: 'upi', app: 'phonepe' }));
+    await assertFails(add('u9', 'phonepe'));
+  });
+
+  it('keep where they came from when edited', async () => {
+    const source = { kind: 'upi', app: 'bhim', refHash: 'b'.repeat(64) };
+    await assertSucceeds(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'u1'), { ...expense('u1', 'bob'), source }));
+    await assertSucceeds(edit('bob', 'u1', { description: 'Tea' }));
+    await assertFails(edit('bob', 'u1', { source: { ...source, refHash: 'c'.repeat(64) } }));
+    await assertFails(edit('bob', 'u1', { source: deleteField() }));
+    await assertFails(edit('alice', 'e1', { source }));
+  });
+
   it('only admins can delete them', async () => {
     await assertFails(deleteDoc(doc(as('bob'), 'groups', GID, 'expenses', 'e1')));
     await assertSucceeds(deleteDoc(doc(as('alice'), 'groups', GID, 'expenses', 'e1')));

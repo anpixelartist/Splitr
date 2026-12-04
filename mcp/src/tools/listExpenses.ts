@@ -3,6 +3,11 @@ import { moneyIn, namer, pickGroup } from '../group';
 import { READ_ONLY, day, plural, run, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
 
+// Expenses added by sharing a UPI receipt carry the app's id (never the receipt itself)
+const RECEIPT_APP_NAMES: Record<string, string> = {
+  phonepe: 'PhonePe', bhim: 'BHIM', supermoney: 'super.money', paytm: 'Paytm', gpay: 'Google Pay', other: 'UPI',
+};
+
 export const registerListExpenses: RegisterTool = (server, { session }) => {
   server.registerTool('list_expenses', {
     title: 'List expenses',
@@ -34,7 +39,8 @@ export const registerListExpenses: RegisterTool = (server, { session }) => {
     const lines = shown.map(e => {
       const mine = e.splits.find(s => s.userId === session.uid)?.amount;
       const split = e.splits.length === 1 ? `for ${name(e.splits[0].userId)}` : `split ${e.splits.length} ways`;
-      return `- ${day(e.createdAt)} · ${e.description} · ${money(e.amount)} · paid by ${name(e.paidBy)} · ${split}`
+      const from = e.source?.kind === 'upi' ? ` · from a ${RECEIPT_APP_NAMES[e.source.app] ?? 'UPI'} receipt` : '';
+      return `- ${day(e.createdAt)} · ${e.description} · ${money(e.amount)} · paid by ${name(e.paidBy)} · ${split}${from}`
         + (mine !== undefined ? ` (your share ${money(mine)})` : ' (you\'re not in it)');
     });
     const scope = needle ? ` matching "${search}"` : '';

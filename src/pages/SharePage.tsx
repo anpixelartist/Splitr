@@ -3,17 +3,17 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Loader2, ReceiptText, ShieldCheck } from 'lucide-react';
 import { GroupPickList } from '../components/GroupPickList';
 import { clearShares, isShareId, readShare, type ShareMeta } from '../lib/shareInbox';
-import { parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
+import { hashRef, parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
 import { readReceiptText } from '../lib/receipts/ocr';
 import { prefillParams } from '../lib/prefill';
 import { DEFAULT_CURRENCY, formatDate, formatMoney } from '../lib/money';
-import type { Group } from '../types';
+import type { ExpenseSource, Group } from '../types';
 
 const APP_NAMES: Record<ReceiptApp, string> = {
   phonepe: 'PhonePe', bhim: 'BHIM', supermoney: 'super.money', paytm: 'Paytm', gpay: 'Google Pay',
 };
 
-type Loaded = { parsed: ParsedReceipt; rejected?: ShareMeta['rejected'] } | null;
+type Loaded = { parsed: ParsedReceipt; source?: ExpenseSource; rejected?: ShareMeta['rejected'] } | null;
 
 // One load per share, so React's double effect in development doesn't read a
 // share that the first run already deleted
@@ -35,7 +35,11 @@ async function load(id: string, onReading: (parsed: ParsedReceipt) => void): Pro
       // Couldn't read the image: keep what the share text and file name gave
     }
   }
-  return { parsed, rejected: meta.rejected };
+  // Only the hash of the reference goes any further than this page
+  const source: ExpenseSource | undefined = parsed.ref
+    ? { kind: 'upi', app: parsed.app ?? 'other', refHash: await hashRef(parsed.ref) }
+    : undefined;
+  return { parsed, source, rejected: meta.rejected };
 }
 
 /** /share?id=…: a receipt shared from a UPI app, read on this phone, then sent to a group's Add Expense */
@@ -60,7 +64,7 @@ export const SharePage: React.FC = () => {
     // A rupee amount only fills in a rupee group: ₹500 must never become £500
     const inr = (group.currency ?? DEFAULT_CURRENCY) === 'INR';
     const q = prefillParams({ amount: inr ? parsed?.amount : undefined, description: parsed?.payee });
-    navigate(`/group/${group.id}?${q}`, { replace: true });
+    navigate(`/group/${group.id}?${q}`, { replace: true, state: result?.source ? { source: result.source } : null });
   };
 
   return (

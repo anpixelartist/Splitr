@@ -140,7 +140,22 @@ service cloud.firestore {
         && d.splits is list
         && d.splits.size() > 0
         && d.splits.size() <= 100
-        && validSplitConfig(d);
+        && validSplitConfig(d)
+        && validSource(d);
+    }
+
+    // Optional: the expense came from a shared UPI receipt. Only the app and a
+    // SHA-256 hash of the receipt's reference, to spot the same receipt twice.
+    // Same shape: isExpenseSource in src/types.
+    function validSource(d) {
+      return !('source' in d)
+        || (d.source is map
+            && d.source.keys().hasOnly(['kind', 'app', 'refHash'])
+            && d.source.keys().hasAll(['kind', 'app', 'refHash'])
+            && d.source.kind == 'upi'
+            && d.source.app in ['phonepe', 'bhim', 'supermoney', 'paytm', 'gpay', 'other']
+            && d.source.refHash is string
+            && d.source.refHash.matches('^[0-9a-f]{64}$'));
     }
 
     // Optional: how the expense was split (method and inputs), so editing
@@ -254,7 +269,7 @@ service cloud.firestore {
         allow read: if isMemberOf(groupAt(gid));
 
         allow create: if isMemberOf(groupAt(gid))
-          && request.resource.data.keys().hasOnly(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'createdBy', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'createdBy', 'createdAt'])
           && request.resource.data.keys().hasAll(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'createdBy', 'createdAt'])
           && request.resource.data.id == expenseId
           && request.resource.data.groupId == gid
@@ -267,8 +282,9 @@ service cloud.firestore {
         allow update: if isMemberOf(groupAt(gid))
           && (resource.data.get('createdBy', '') == request.auth.uid || isAdminOf(groupAt(gid)))
           && request.resource.data.keys().hasOnly(
-               ['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'createdBy', 'createdAt', 'editedBy', 'editedAt'])
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'groupId', 'createdBy', 'createdAt'])
+               ['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'createdBy', 'createdAt', 'editedBy', 'editedAt'])
+          // Where it came from is set once, when it's added
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'groupId', 'createdBy', 'createdAt', 'source'])
           && request.resource.data.editedBy == request.auth.uid
           && request.resource.data.editedAt == request.time
           && validExpense(request.resource.data);
