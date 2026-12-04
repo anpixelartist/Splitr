@@ -32,6 +32,10 @@ export default defineConfig({
         theme_color: '#f2f2f7',
         background_color: '#f2f2f7',
         display: 'standalone',
+        // Long-press the app icon → Add expense
+        shortcuts: [
+          { name: 'Add expense', short_name: 'Add', url: '/add', icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] },
+        ],
         icons: [
           {
             src: 'pwa-192x192.png',
