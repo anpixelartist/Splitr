@@ -189,7 +189,8 @@ service cloud.firestore {
       // `create` only applies when the doc doesn't exist yet, so a code
       // collision can never overwrite someone else's group.
       allow create: if signedIn()
-        && gid.size() >= 4 && gid.size() <= 12
+        // The app's code alphabet (no 0/O, 1/I/L look-alikes)
+        && gid.matches('^[A-HJKMNP-Z2-9]{6,12}$')
         && request.resource.data.keys().hasOnly(
              ['id', 'name', 'members', 'participants', 'participantIds', 'createdBy', 'admins', 'memberNames', 'createdAt', 'currency'])
         && request.resource.data.get('currency', 'USD').matches('^[A-Z]{3}$')
@@ -260,7 +261,8 @@ service cloud.firestore {
           && request.resource.data.groupId == gid
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.createdAt is string
-          && validExpense(request.resource.data);
+          && validExpense(request.resource.data)
+          && isKnownPerson(groupAt(gid), request.resource.data.paidBy);
 
         // The person who added it, or an admin, can fix it. Who added it and
         // when stay as they were; each edit is stamped with editor and time.
@@ -271,7 +273,8 @@ service cloud.firestore {
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'groupId', 'createdBy', 'createdAt'])
           && request.resource.data.editedBy == request.auth.uid
           && request.resource.data.editedAt == request.time
-          && validExpense(request.resource.data);
+          && validExpense(request.resource.data)
+          && isKnownPerson(groupAt(gid), request.resource.data.paidBy);
         allow delete: if canPurge(groupAt(gid));
       }
 
