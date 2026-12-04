@@ -62,6 +62,8 @@ export function decodeFields(fields: Record<string, Value>): Doc {
 type RawDoc = { name: string; fields?: Record<string, Value> };
 
 const idOf = (name: string) => name.slice(name.lastIndexOf('/') + 1);
+// Each path segment encoded, so an id with "#", "?" or "%" can't change the URL
+const urlPath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 const toDoc = (raw: RawDoc): Doc & { id: string } => ({ ...decodeFields(raw.fields ?? {}), id: idOf(raw.name) });
 
 // ─── Writes ──────────────────────────────────────────────────────────────────
@@ -119,7 +121,7 @@ export class Firestore {
   /** One document, or null when it doesn't exist. */
   async get(path: string): Promise<(Doc & { id: string }) | null> {
     try {
-      return toDoc(await this.call<RawDoc>(`${this.docsUrl}/${path}`));
+      return toDoc(await this.call<RawDoc>(`${this.docsUrl}/${urlPath(path)}`));
     } catch (err) {
       if (err instanceof FirestoreError && err.notFound) return null;
       throw err;
@@ -133,7 +135,7 @@ export class Firestore {
     do {
       const qs = new URLSearchParams({ pageSize: '300' });
       if (pageToken) qs.set('pageToken', pageToken);
-      const page = await this.call<{ documents?: RawDoc[]; nextPageToken?: string }>(`${this.docsUrl}/${collectionPath}?${qs}`);
+      const page = await this.call<{ documents?: RawDoc[]; nextPageToken?: string }>(`${this.docsUrl}/${urlPath(collectionPath)}?${qs}`);
       out.push(...(page.documents ?? []).map(toDoc));
       pageToken = page.nextPageToken ?? '';
     } while (pageToken);
