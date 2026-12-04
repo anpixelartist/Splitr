@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import type { SettlementRecord } from '../../../src/types';
-import { AUTO_CONFIRM_MS, allowedActions, effectiveStatus } from '../../../src/lib/payments';
-import { adminsOf, moneyIn, namer, pickGroup } from '../group';
+import { AUTO_CONFIRM_MS, allowedActions } from '../../../src/lib/payments';
+import { adminsOf, moneyIn, namer, pickGroup, summarize } from '../group';
 import { READ_ONLY, day, plural, run, type RegisterTool } from './common';
 
 export const registerPendingPayments: RegisterTool = (server, { session, now = Date.now }) => {
@@ -23,12 +22,15 @@ export const registerPendingPayments: RegisterTool = (server, { session, now = D
     const forMe: string[] = [];
     const forOthers: string[] = [];
     for (const g of groups) {
-      const { settlements } = await session.groupData(g);
+      const { pending } = summarize(await session.groupData(g), t);
       const money = moneyIn(g);
       const name = namer(g, session.uid);
       const isAdmin = adminsOf(g).includes(session.uid);
-      for (const r of settlements.filter((s: SettlementRecord) => effectiveStatus(s, t) === 'pending')) {
-        const counts = r.recordedAt !== undefined ? ` · counts automatically on ${day(r.recordedAt + AUTO_CONFIRM_MS)} unless rejected` : '';
+      for (const r of pending) {
+        const due = r.recordedAt !== undefined ? r.recordedAt + AUTO_CONFIRM_MS : undefined;
+        const counts = due === undefined ? ''
+          : due > t ? ` · counts automatically on ${day(due)} unless rejected`
+          : ' · more than was owed, so it only counts once confirmed';
         const what = `${name(r.from) === 'you' ? 'You' : name(r.from)} paid ${name(r.to)} ${money(r.amount)} in ${g.name}`;
         const meta = ` · recorded ${day(r.createdAt)}${counts} · payment id ${r.id}`;
         const mine = allowedActions(r, session.uid, { memberUids: g.members, isAdmin });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { PaymentStatus } from '../../../src/types';
-import { allowedActions, effectiveStatus } from '../../../src/lib/payments';
-import { UserFacingError, adminsOf, moneyIn, namer, pickGroup } from '../group';
+import { allowedActions } from '../../../src/lib/payments';
+import { UserFacingError, adminsOf, moneyIn, namer, pickGroup, summarize } from '../group';
 import { WRITES, run, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
 
@@ -25,14 +25,15 @@ const register = (tool: 'confirm_payment' | 'reject_payment', status: Extract<Pa
       annotations: confirm ? WRITES : { ...WRITES, destructiveHint: true },
     }, ({ group: query, payment_id }) => run(async () => {
       const group = pickGroup(await session.groups(), query);
-      const { settlements } = await session.groupData(group);
+      const data = await session.groupData(group);
+      const { settlements } = data;
       const payment = settlements.find(s => s.id === payment_id.trim());
       if (!payment) throw new UserFacingError(`There's no payment ${payment_id} in ${group.name}. list_pending_payments shows the ids.`);
 
       const money = moneyIn(group);
       const name = namer(group, session.uid);
       const what = `${name(payment.from)} paid ${name(payment.to)} ${money(payment.amount)}`;
-      const current = effectiveStatus(payment, now());
+      const current = summarize(data, now()).status.get(payment.id) ?? payment.status ?? 'confirmed';
       const mine = allowedActions(payment, session.uid, { memberUids: group.members, isAdmin: adminsOf(group).includes(session.uid) });
       // A pending payment past its 7 days already counts: nothing left to decide
       if (current !== 'pending' || !mine.includes(status)) {

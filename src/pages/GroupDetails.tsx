@@ -10,7 +10,8 @@ import { BalanceCard } from '../components/BalanceCard';
 import { useToast } from '../context/ToastContext';
 import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
-import { effectiveStatus, allowedActions, countsTowardBalances } from '../lib/payments';
+import { effectiveStatus, allowedActions } from '../lib/payments';
+import { ledger } from '../lib/ledger';
 import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
 import { isExpenseSource, type Expense, type PaymentStatus, type SettlementRecord } from '../types';
 
@@ -90,26 +91,29 @@ export const GroupDetails: React.FC = () => {
   // getUsersInGroup is now synchronous — reads from group.memberNames, no Firestore
   const groupUsers = useMemo(() => getUsersInGroup(), [getUsersInGroup]);
 
-  // Only payments the receiver confirmed (or auto-confirmed after 7 days)
-  // move balances; pending ones are listed separately.
-  const confirmedPayments = useMemo(
-    () => settlementRecords.filter(r => countsTowardBalances(r)),
-    [settlementRecords],
+  // What counts (lib/ledger.ts): payments the receiver confirmed, or that
+  // auto-confirmed after 7 days; expenses Splitr could have saved. Pending
+  // payments are listed separately.
+  const counted = useMemo(
+    () => ledger(currentGroup ?? { members: [] }, expenses, settlementRecords),
+    [currentGroup, expenses, settlementRecords],
   );
+  const confirmedPayments = counted.payments;
   const pendingPayments = useMemo(
-    () => settlementRecords.filter(r => effectiveStatus(r) === 'pending'),
-    [settlementRecords],
+    () => settlementRecords.filter(r => counted.status.get(r.id) === 'pending'),
+    [settlementRecords, counted],
   );
+  const ignoredExpenseIds = useMemo(() => new Set(counted.ignoredExpenses.map(e => e.id)), [counted]);
 
   const balances = useMemo(
-    () => calculateBalances(expenses, confirmedPayments),
-    [expenses, confirmedPayments],
+    () => calculateBalances(counted.expenses, confirmedPayments),
+    [counted, confirmedPayments],
   );
   const settlementPlan = useMemo(() => calculateSettlements(balances), [balances]);
   const { groupSpend, yourShare } = useMemo(() => ({
-    groupSpend: expenses.reduce((sum, e) => sum + e.amount, 0),
-    yourShare: expenses.reduce((sum, e) => sum + (e.splits.find(s => s.userId === user?.uid)?.amount ?? 0), 0),
-  }), [expenses, user?.uid]);
+    groupSpend: counted.expenses.reduce((sum, e) => sum + e.amount, 0),
+    yourShare: counted.expenses.reduce((sum, e) => sum + (e.splits.find(s => s.userId === user?.uid)?.amount ?? 0), 0),
+  }), [counted, user?.uid]);
 
   // The timestamp of the most-recent settlement record (ISO string, lexicographically comparable)
   const lastSettledAt = useMemo(
@@ -530,6 +534,11 @@ export const GroupDetails: React.FC = () => {
                         Added by {expense.createdBy === user?.uid ? 'you' : getUserName(expense.createdBy)}
                       </p>
                     )}
+                    {ignoredExpenseIds.has(expense.id) && (
+                      <p className="text-xs text-red-600 dark:text-red-400 mt-1">
+                        Not counted: the shares don't add up to the total, or it names someone outside the group. An admin can fix or delete it.
+                      </p>
+                    )}
                     {expense.editedBy && (
                       <p className="text-xs text-gray-400 mt-0.5">
                         Edited by {expense.editedBy === user?.uid ? 'you' : getUserName(expense.editedBy)}
@@ -659,7 +668,7 @@ export const GroupDetails: React.FC = () => {
                 {showHistory && (
                   <div className="space-y-2">
                     {(showAllHistory ? settlementRecords : settlementRecords.slice(0, 5)).map(r => {
-                      const status = effectiveStatus(r);
+                      const status = counted.status.get(r.id) ?? effectiveStatus(r);
                       const autoConfirmed = status === 'confirmed' && r.status === 'pending';
                       const inactive = status === 'rejected' || status === 'cancelled';
                       return (
