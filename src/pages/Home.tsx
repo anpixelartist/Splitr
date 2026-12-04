@@ -1,35 +1,75 @@
-import React, { useState } from 'react';
-import { useAuth } from '../context/AuthContext';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Wallet, Users, Plus, HardDrive, AlertTriangle, X, Search, Pin, PinOff, CheckCheck, ChevronRight, UserPlus } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useGroup } from '../context/GroupContext';
-import { Wallet, Users, Plus, ChevronRight, HardDrive, AlertTriangle, X } from 'lucide-react';
+import { usePrefs } from '../context/PrefsContext';
+import { useToast } from '../context/ToastContext';
 import { CreateGroupModal } from '../components/CreateGroupModal';
 import { ProfileModal } from '../components/ProfileModal';
 import { JoinCodeInput } from '../components/JoinCodeInput';
-import { useToast } from '../context/ToastContext';
-import { DEFAULT_CURRENCY } from '../lib/money';
-import { groupPeople } from '../lib/claims';
+import { GroupRow, GroupAvatar } from '../components/GroupRow';
+import { Sheet } from '../components/Sheet';
+import { groupPeople, memberCount } from '../lib/claims';
+import { arrangeGroups, matchesSearch, unreadCount, activityLine, formatWhen } from '../lib/activity';
+import { loadGroupUse, groupUseScores } from '../lib/groupUse';
 import type { Group } from '../types';
 
-// Apple's system colours, picked per group so each one keeps its own icon colour
-const GROUP_TINTS = ['bg-[#0A84FF]', 'bg-[#30B0C7]', 'bg-[#34C759]', 'bg-[#FF9F0A]', 'bg-[#FF375F]', 'bg-[#BF5AF2]', 'bg-[#5E5CE6]'];
-const tintFor = (id: string) => GROUP_TINTS[[...id].reduce((h, c) => h + c.charCodeAt(0), 0) % GROUP_TINTS.length];
-
 // Claimed participants are the member who claimed them: listed once, not twice
-const memberNamesOf = (group: Group) => {
+const peopleIn = (group: Group) => {
   const { members, unclaimed } = groupPeople(group);
-  return [...members.map(uid => group.memberNames?.[uid] ?? '?'), ...unclaimed.map(p => p.name)];
+  return [...members.map(uid => group.memberNames?.[uid] ?? ''), ...unclaimed.map(p => p.name)];
 };
 
+const membersText = (group: Group) => {
+  const n = memberCount(group);
+  return `${n} ${n === 1 ? 'member' : 'members'}`;
+};
+
+/** The current time, refreshed every minute so "2:14 pm" turns into "Yesterday" */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+const SectionLabel: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <h2 className="px-4 pt-5 pb-1.5 text-[0.8125rem] font-semibold uppercase tracking-wide text-gray-500">{children}</h2>
+);
+
 export const Home: React.FC = () => {
-  const { userName, contacts, addContact, isLocalOnly, authError, clearAuthError } = useAuth();
-  const { groups, createGroup } = useGroup();
+  const { user, userName, contacts, addContact, isLocalOnly, authError, clearAuthError } = useAuth();
+  const { groups, createGroup, loading } = useGroup();
+  const { pinned, seen, togglePin, markSeen } = usePrefs();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const uid = user?.uid;
+  const now = useNow();
 
+  const [query, setQuery] = useState('');
   const [joinCode, setJoinCode] = useState('');
+  const [showAddSheet, setShowAddSheet] = useState(false);
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // Pinned first, then most used. Scores all decay at the same rate, so the
+  // order doesn't shift as `now` ticks.
+  const scores = useMemo(() => (uid ? groupUseScores(loadGroupUse(uid), now) : {}), [uid, now]);
+  const arranged = useMemo(() => arrangeGroups(groups, pinned, scores), [groups, pinned, scores]);
+  const pinnedIds = useMemo(() => new Set(arranged.pinned.map(g => g.id)), [arranged]);
+
+  const searching = query.trim().length > 0;
+  const results = useMemo(
+    () => searching ? [...arranged.pinned, ...arranged.rest].filter(g => matchesSearch(g, peopleIn(g), query)) : [],
+    [searching, arranged, query],
+  );
+
+  const actionsGroup = actionsFor ? groups.find(g => g.id === actionsFor) ?? null : null;
 
   const handleCreateGroup = async (
     groupName: string,
@@ -55,51 +95,86 @@ export const Home: React.FC = () => {
       return;
     }
     setJoinCode('');
+    setShowAddSheet(false);
     navigate(`/group/${code}`);
   };
 
-  const handleJoinGroup = (e: React.FormEvent) => {
-    e.preventDefault();
-    joinWithCode(joinCode);
-  };
+  const row = (group: Group) => (
+    <GroupRow
+      key={group.id}
+      group={group}
+      subtitle={activityLine(group, uid) ?? membersText(group)}
+      when={group.activity ? formatWhen(group.activity.at, now) : null}
+      unread={unreadCount(group, uid, seen)}
+      pinned={pinnedIds.has(group.id)}
+      onOpen={() => navigate(`/group/${group.id}`)}
+      onActions={() => setActionsFor(group.id)}
+    />
+  );
+
+  const list = (items: Group[]) => (
+    <ul className="bg-surface rounded-[1.375rem] overflow-hidden">{items.map(row)}</ul>
+  );
+
+  const showEmpty = !loading && groups.length === 0;
 
   return (
-    <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto p-4 lg:px-8 space-y-8">
+    <div className="max-w-2xl mx-auto px-4 pb-36">
 
-      {/* ── Header ── */}
-      <header className="flex items-center justify-between py-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-[0.6rem] bg-gradient-to-b from-[#2E8BFF] to-blue-600 flex items-center justify-center shadow-sm shadow-blue-600/30">
-            <Wallet className="w-5 h-5 text-white" />
+      {/* ── Header: title, profile, search. Stays put while the list scrolls ── */}
+      <header className="sticky top-0 z-30 -mx-4 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 bg-[rgb(var(--page)/0.82)] backdrop-blur-xl backdrop-saturate-150">
+        <div className="flex items-center justify-between h-12">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-[0.55rem] bg-gradient-to-b from-[#2E8BFF] to-blue-600 flex items-center justify-center shadow-sm shadow-blue-600/30">
+              <Wallet className="w-[1.125rem] h-[1.125rem] text-white" aria-hidden="true" />
+            </div>
+            <h1 className="text-[1.75rem] font-bold tracking-tight text-gray-900">Splitr</h1>
           </div>
-          <h1 className="text-[1.75rem] font-bold tracking-tight text-gray-900">Splitr</h1>
+          <button
+            onClick={() => setShowProfile(true)}
+            className="flex items-center gap-2 rounded-full hover:opacity-80 transition-opacity"
+            title="Profile & contacts"
+            aria-label="Profile & contacts"
+          >
+            <span className="text-sm font-medium text-gray-600 hidden sm:block">{userName}</span>
+            <span className="w-9 h-9 bg-gradient-to-b from-gray-300 to-gray-400 text-white rounded-full flex items-center justify-center font-semibold text-sm select-none">
+              {userName.charAt(0).toUpperCase()}
+            </span>
+          </button>
         </div>
 
-        {/* Avatar — opens Profile modal */}
-        <button
-          onClick={() => setShowProfile(true)}
-          className="flex items-center gap-2 hover:opacity-80 transition-opacity"
-          title="Profile & contacts"
-          aria-label="Profile & contacts"
-        >
-          <div className="w-9 h-9 bg-gradient-to-b from-gray-300 to-gray-400 text-white rounded-full flex items-center justify-center font-semibold text-sm select-none">
-            {userName.charAt(0).toUpperCase()}
+        {groups.length > 0 && (
+          <div className="relative mt-2">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-[1.125rem] h-[1.125rem] text-gray-400 pointer-events-none" aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }}
+              placeholder="Search groups or people"
+              aria-label="Search groups or people"
+              enterKeyHint="search"
+              autoComplete="off"
+              className="w-full h-10 rounded-xl !bg-gray-100 pl-10 pr-10 text-base sm:text-[0.9375rem] text-gray-900 placeholder:text-gray-400 outline-none focus:ring-2 focus:ring-blue-600/60 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searching && (
+              <button
+                type="button"
+                onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-300 text-surface flex items-center justify-center"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={3} />
+              </button>
+            )}
           </div>
-          <span className="text-sm font-medium text-gray-700 hidden sm:block">{userName}</span>
-        </button>
+        )}
       </header>
 
-      {isLocalOnly && (
-        <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-800 dark:text-amber-300">
-          <HardDrive className="w-4 h-4 shrink-0 mt-0.5" />
-          <p>Local-only mode: data is saved in this browser and can't be shared with other devices.</p>
-        </div>
-      )}
-
-      <div className="space-y-8 lg:space-y-0 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:gap-8 lg:items-start">
-      {/* A Google sign-in that failed after a redirect lands here, not in Profile */}
+      {/* ── Notices ── */}
       {authError && (
-        <div role="alert" className="anim-fade-in flex items-start gap-3 bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700 dark:text-red-300">
+        <div role="alert" className="anim-fade-in mt-2 flex items-start gap-3 bg-red-50 border border-red-200 rounded-2xl p-3 text-sm text-red-700 dark:text-red-300">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <p className="flex-1">{authError}</p>
           <button onClick={clearAuthError} className="p-1 -m-1 rounded hover:bg-red-100" aria-label="Dismiss">
@@ -107,91 +182,149 @@ export const Home: React.FC = () => {
           </button>
         </div>
       )}
+      {isLocalOnly && (
+        <p className="mt-1 mb-1 flex items-center justify-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <HardDrive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          Local-only mode: saved in this browser, not shared
+        </p>
+      )}
 
-      {/* ── Actions ── */}
-      <section className="bg-surface rounded-3xl p-5 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_12px_32px_-16px_rgb(0_0_0/0.18)]">
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="w-full bg-blue-600 text-white py-3 rounded-full font-semibold hover:bg-blue-700 transition-transform active:scale-[0.98] flex items-center justify-center gap-2"
-        >
-          <Plus className="w-5 h-5" strokeWidth={2.5} />
-          New Group
-        </button>
-
-        <div className="flex items-center gap-3 my-5">
-          <div className="flex-1 h-px bg-gray-200" />
-          <span className="text-xs font-medium text-gray-400 shrink-0">or join with a code</span>
-          <div className="flex-1 h-px bg-gray-200" />
+      {/* ── Groups ── */}
+      {loading && groups.length === 0 ? (
+        <ul className="mt-3 bg-surface rounded-[1.375rem] overflow-hidden" aria-label="Loading groups">
+          {[0, 1, 2].map(i => (
+            <li key={i} className="flex items-center gap-3 pl-4 animate-pulse">
+              <div className="w-12 h-12 rounded-[0.9rem] bg-gray-100" />
+              <div className="flex-1 py-4 pr-4 space-y-2 border-b border-gray-200/70">
+                <div className="h-3.5 w-1/2 rounded bg-gray-100" />
+                <div className="h-3 w-1/3 rounded bg-gray-100" />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : showEmpty ? (
+        <div className="mt-10 text-center px-6">
+          <div className="w-16 h-16 rounded-[1.25rem] bg-surface flex items-center justify-center mx-auto mb-4 shadow-sm">
+            <Users className="w-8 h-8 text-blue-600" aria-hidden="true" />
+          </div>
+          <p className="text-xl font-bold tracking-tight text-gray-900">No groups yet</p>
+          <p className="text-[0.9375rem] text-gray-500 mt-1.5 max-w-xs mx-auto">
+            Make one for a trip, a flat or a dinner, or join a friend's with their code.
+          </p>
+          <div className="mt-6 flex flex-col gap-2.5 max-w-xs mx-auto">
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="w-full bg-blue-600 text-white py-3 rounded-full font-semibold hover:bg-blue-700 transition-transform active:scale-[0.98] flex items-center justify-center gap-2"
+            >
+              <Plus className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
+              New group
+            </button>
+            <button
+              onClick={() => setShowAddSheet(true)}
+              className="w-full py-3 rounded-full font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 hover:bg-blue-100 transition-colors"
+            >
+              Join with a code
+            </button>
+          </div>
         </div>
+      ) : searching ? (
+        <section aria-live="polite" className="mt-3">
+          {results.length > 0 ? list(results) : (
+            <p className="py-12 text-center text-[0.9375rem] text-gray-500">
+              No groups match “{query.trim()}”
+            </p>
+          )}
+        </section>
+      ) : (
+        <>
+          {arranged.pinned.length > 0 && (
+            <section>
+              <SectionLabel>Pinned</SectionLabel>
+              {list(arranged.pinned)}
+            </section>
+          )}
+          {arranged.rest.length > 0 && (
+            <section className={arranged.pinned.length > 0 ? '' : 'mt-3'}>
+              {arranged.pinned.length > 0 && <SectionLabel>Groups</SectionLabel>}
+              {list(arranged.rest)}
+            </section>
+          )}
+          {arranged.pinned.length === 0 && groups.length > 1 && (
+            <p className="mt-4 text-center text-xs text-gray-400">
+              <span className="[@media(hover:hover)]:hidden">Press and hold a group to pin it to the top</span>
+              <span className="hidden [@media(hover:hover)]:inline">Right-click a group to pin it to the top</span>
+            </p>
+          )}
+        </>
+      )}
 
-        {/* A full code opens the group's invite screen right away; Join is for shorter old codes */}
-        <form onSubmit={handleJoinGroup} className="space-y-3">
-          <JoinCodeInput value={joinCode} onChange={setJoinCode} onComplete={joinWithCode} />
-          <button
-            type="submit"
-            disabled={joinCode.length < 4}
-            className="w-full py-3 rounded-full font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 hover:bg-blue-100 transition-colors disabled:opacity-50"
-          >
-            Join Group
-          </button>
-        </form>
-      </section>
-
-      {/* ── Groups list: an iOS inset-grouped list ── */}
-      <section>
-        <h2 className="text-[1.375rem] font-bold tracking-tight mb-3 px-1">Your Groups</h2>
-        {groups.length === 0 ? (
-          <div className="bg-surface rounded-3xl py-12 px-6 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-gray-100 flex items-center justify-center mx-auto mb-3">
-              <Users className="w-7 h-7 text-gray-400" />
-            </div>
-            <p className="font-semibold text-gray-900">No groups yet</p>
-            <p className="text-sm text-gray-500 mt-1">Create one for a trip, a flat or dinner, or join with a code.</p>
+      {/* ── New group / join: one button, out of the way of the list ── */}
+      {!showEmpty && (
+        <div className="fixed inset-x-0 bottom-0 z-40 pointer-events-none">
+          <div className="max-w-2xl mx-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-end">
+            <button
+              onClick={() => setShowAddSheet(true)}
+              className="pointer-events-auto h-14 min-w-14 px-4 sm:px-5 rounded-2xl bg-blue-600 text-white font-semibold shadow-lg shadow-blue-600/30 hover:bg-blue-700 active:scale-95 transition-transform flex items-center justify-center gap-2"
+              aria-label="New group or join one"
+            >
+              <Plus className="w-6 h-6" strokeWidth={2.5} aria-hidden="true" />
+              <span className="hidden sm:inline">New</span>
+            </button>
           </div>
-        ) : (
-          <div className="bg-surface rounded-3xl overflow-hidden">
-            {groups.map(group => {
-              const names = memberNamesOf(group);
-              return (
+        </div>
+      )}
+
+      {/* ── Sheets and modals ── */}
+      {showAddSheet && (
+        <Sheet title="Add a group" onClose={() => setShowAddSheet(false)}>
+          <div className="px-5 pt-3 space-y-5">
+            <button
+              onClick={() => { setShowAddSheet(false); setShowCreateModal(true); }}
+              className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl bg-gray-100 hover:bg-gray-200/70 transition-colors text-left"
+            >
+              <span className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <Plus className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block font-semibold text-gray-900">New group</span>
+                <span className="block text-sm text-gray-500">For a trip, a flat or a dinner</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" aria-hidden="true" />
+            </button>
+
+            <div>
+              <div className="flex items-center gap-2 mb-2.5 px-1">
+                <UserPlus className="w-4 h-4 text-gray-500" aria-hidden="true" />
+                <p className="text-sm font-semibold text-gray-700">Join with a code</p>
+              </div>
+              {/* A full code opens the group's invite screen right away; Join is for shorter old codes */}
+              <form onSubmit={e => { e.preventDefault(); joinWithCode(joinCode); }} className="space-y-3">
+                <JoinCodeInput value={joinCode} onChange={setJoinCode} onComplete={joinWithCode} />
                 <button
-                  key={group.id}
-                  onClick={() => navigate(`/group/${group.id}`)}
-                  className="group w-full text-left flex items-center gap-3 pl-4 hover:bg-gray-50 active:bg-gray-100 transition-colors"
+                  type="submit"
+                  disabled={joinCode.length < 4}
+                  className="w-full py-3 rounded-full font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 hover:bg-blue-100 transition-colors disabled:opacity-50"
                 >
-                  <div className={`w-10 h-10 rounded-xl ${tintFor(group.id)} flex items-center justify-center text-white font-semibold shrink-0`}>
-                    {group.name.charAt(0).toUpperCase()}
-                  </div>
-                  {/* Hairline separators start after the icon, as in iOS lists */}
-                  <div className="flex-1 min-w-0 flex items-center gap-3 py-3 pr-3 border-b border-gray-200/70 group-last:border-b-0">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-gray-900 truncate">{group.name}</h3>
-                      <p className="text-sm text-gray-500">
-                        {names.length} {names.length === 1 ? 'member' : 'members'} · {group.currency ?? DEFAULT_CURRENCY}
-                      </p>
-                    </div>
-                    <div className="flex -space-x-2 shrink-0" aria-hidden="true">
-                      {names.slice(0, 3).map((n, i) => (
-                        <div key={i} className="w-7 h-7 rounded-full bg-gray-100 ring-2 ring-surface flex items-center justify-center text-[0.6875rem] font-semibold text-gray-600">
-                          {n.charAt(0).toUpperCase()}
-                        </div>
-                      ))}
-                      {names.length > 3 && (
-                        <div className="w-7 h-7 rounded-full bg-gray-200 ring-2 ring-surface flex items-center justify-center text-[0.6875rem] font-semibold text-gray-600">
-                          +{names.length - 3}
-                        </div>
-                      )}
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" />
-                  </div>
+                  Join group
                 </button>
-              );
-            })}
+              </form>
+            </div>
           </div>
-        )}
-      </section>
-      </div>
+        </Sheet>
+      )}
 
-      {/* ── Modals ── */}
+      {actionsGroup && (
+        <GroupActionsSheet
+          group={actionsGroup}
+          pinned={pinnedIds.has(actionsGroup.id)}
+          unread={unreadCount(actionsGroup, uid, seen)}
+          onClose={() => setActionsFor(null)}
+          onTogglePin={() => togglePin(actionsGroup.id)}
+          onMarkRead={() => { if (actionsGroup.activity) markSeen(actionsGroup.id, actionsGroup.activity.n); }}
+          onOpen={() => navigate(`/group/${actionsGroup.id}`)}
+        />
+      )}
+
       {showCreateModal && (
         <CreateGroupModal
           contacts={contacts}
@@ -205,5 +338,49 @@ export const Home: React.FC = () => {
         <ProfileModal onClose={() => setShowProfile(false)} />
       )}
     </div>
+  );
+};
+
+// ─── What a long press (or right-click) on a group offers ────────────────────
+
+const GroupActionsSheet: React.FC<{
+  group: Group;
+  pinned: boolean;
+  unread: number;
+  onClose: () => void;
+  onTogglePin: () => void;
+  onMarkRead: () => void;
+  onOpen: () => void;
+}> = ({ group, pinned, unread, onClose, onTogglePin, onMarkRead, onOpen }) => {
+  const item = 'w-full flex items-center gap-3 px-4 py-3.5 text-left font-medium text-gray-900 hover:bg-gray-200/60 active:bg-gray-200 transition-colors';
+  const then = (action: () => void) => () => { onClose(); action(); };
+  return (
+    <Sheet title={group.name} showTitle={false} onClose={onClose}>
+      <div className="px-5 pt-3 pb-4 flex items-center gap-3">
+        <GroupAvatar group={group} size="md" />
+        <div className="min-w-0">
+          <p className="font-semibold text-gray-900 truncate">{group.name}</p>
+          <p className="text-sm text-gray-500">{membersText(group)} · <span className="font-mono">{group.id}</span></p>
+        </div>
+      </div>
+      <div className="mx-4 rounded-2xl bg-gray-100 overflow-hidden divide-y divide-gray-200/80">
+        <button className={item} onClick={then(onTogglePin)}>
+          {pinned
+            ? <PinOff className="w-5 h-5 text-gray-500" aria-hidden="true" />
+            : <Pin className="w-5 h-5 text-gray-500 rotate-45" aria-hidden="true" />}
+          {pinned ? 'Unpin' : 'Pin to top'}
+        </button>
+        {unread > 0 && (
+          <button className={item} onClick={then(onMarkRead)}>
+            <CheckCheck className="w-5 h-5 text-gray-500" aria-hidden="true" />
+            Mark as read
+          </button>
+        )}
+        <button className={item} onClick={then(onOpen)}>
+          <ChevronRight className="w-5 h-5 text-gray-500" aria-hidden="true" />
+          Open group
+        </button>
+      </div>
+    </Sheet>
   );
 };
