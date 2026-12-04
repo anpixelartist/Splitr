@@ -208,8 +208,19 @@ service cloud.firestore {
 
     // ── Users ───────────────────────────────────────────────────────────────
 
+    // A chosen profile photo: a small WebP or JPEG data URL (lib/avatar.ts
+    // isStoredPhoto), never a link or any other kind of file
+    function photoOk(d) {
+      return !('photo' in d)
+        || (d.photo is string
+          && d.photo.size() <= 30000
+          && d.photo.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$'));
+    }
+
     match /users/{userId} {
-      allow read, write: if signedIn() && request.auth.uid == userId;
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId
+        && photoOk(request.resource.data);
     }
 
     // ── Groups ──────────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Pencil, Check, Trash2, Plus, UserCircle, LogOut, Monitor, Sun, Moon, AlertTriangle } from 'lucide-react';
+import { X, Pencil, Check, Trash2, Plus, UserCircle, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera } from 'lucide-react';
+import { shrinkPhoto } from '../lib/avatar';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getThemePref, setThemePref, type ThemePref } from '../lib/theme';
@@ -16,8 +17,21 @@ interface Props {
 }
 
 export const ProfileModal: React.FC<Props> = ({ onClose }) => {
-  const { userName, updateUserName, upiId, updateUpiId, contacts, addContact, updateContact, removeContact, signInWithGoogle, signOut, isGoogleUser, isLocalOnly, user, authError, clearAuthError, photoURL } = useAuth();
-  const [photoFailed, setPhotoFailed] = useState(false);
+  const { userName, updateUserName, upiId, updateUpiId, contacts, addContact, updateContact, removeContact, signInWithGoogle, signOut, isGoogleUser, isLocalOnly, user, authError, clearAuthError, photoURL, hasOwnPhoto, updatePhoto } = useAuth();
+  // The address that failed to load, so a new photo gets its own chance
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const showPhoto = !!photoURL && photoURL !== failedPhoto;
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const choosePhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      updatePhoto(await shrinkPhoto(file));
+    } catch {
+      setPhotoError('That picture couldn’t be used. Try a JPEG or PNG photo.');
+    }
+  };
 
   // Name editing
   const [editingName, setEditingName] = useState(false);
@@ -102,8 +116,49 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
 
           {/* ── Identity ── */}
           <section className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-full bg-blue-100 text-blue-700 dark:text-blue-300 flex items-center justify-center font-bold text-2xl shrink-0 select-none">
-              {((editingName && draftName) || userName).charAt(0).toUpperCase()}
+            <div className="flex flex-col items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                className="relative w-14 h-14 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                aria-label="Change photo"
+                title="Change photo"
+              >
+                {showPhoto ? (
+                  <img
+                    src={photoURL!}
+                    alt=""
+                    width={56}
+                    height={56}
+                    className="w-14 h-14 rounded-full object-cover bg-blue-100"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedPhoto(photoURL)}
+                  />
+                ) : (
+                  <span className="w-14 h-14 rounded-full bg-blue-100 text-blue-700 dark:text-blue-300 flex items-center justify-center font-bold text-2xl select-none">
+                    {((editingName && draftName) || userName).charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-blue-600 ring-2 ring-surface flex items-center justify-center">
+                  <Camera className="w-3.5 h-3.5 text-white" aria-hidden="true" />
+                </span>
+              </button>
+              {hasOwnPhoto && (
+                <button
+                  type="button"
+                  onClick={() => { setPhotoError(null); updatePhoto(null); }}
+                  className="text-xs text-gray-500 hover:text-red-600"
+                >
+                  {isGoogleUser ? 'Use Google’s' : 'Remove'}
+                </button>
+              )}
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={e => { void choosePhoto(e.target.files?.[0]); e.target.value = ''; }}
+              />
             </div>
 
             <div className="flex-1 min-w-0">
@@ -146,6 +201,7 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
                 <UserCircle className="w-3.5 h-3.5" />
                 Your display name in groups
               </p>
+              {photoError && <p className="text-sm text-red-600 mt-1">{photoError}</p>}
             </div>
           </section>
 
@@ -207,15 +263,15 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
             <h3 className="font-semibold text-gray-700 mb-3">Account</h3>
             {isGoogleUser ? (
               <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 flex items-center gap-3">
-                {photoURL && !photoFailed ? (
+                {showPhoto ? (
                   <img
-                    src={photoURL}
+                    src={photoURL!}
                     alt=""
                     width={40}
                     height={40}
                     className="w-10 h-10 rounded-full object-cover shrink-0 bg-blue-100"
                     referrerPolicy="no-referrer"
-                    onError={() => setPhotoFailed(true)}
+                    onError={() => setFailedPhoto(photoURL)}
                   />
                 ) : (
                   <div className="w-10 h-10 rounded-full bg-blue-200 flex items-center justify-center shrink-0">

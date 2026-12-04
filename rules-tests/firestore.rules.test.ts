@@ -576,3 +576,26 @@ describe('expense payer and group codes', () => {
     await assertFails(setDoc(doc(as('carl'), 'groups', 'ABCOL1'), g('ABCOL1')));
   });
 });
+
+describe('profile photo', () => {
+  const save = (uid: string, photo: unknown) => setDoc(doc(as(uid), 'users', uid), { photo }, { merge: true });
+
+  it('stores a small WebP or JPEG photo in your own profile', async () => {
+    await assertSucceeds(save('alice', 'data:image/webp;base64,UklGRiQAAABXRUJQ'));
+    await assertSucceeds(save('alice', 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='));
+    await assertSucceeds(updateDoc(doc(as('alice'), 'users', 'alice'), { photo: deleteField() }));
+  });
+
+  it('refuses links, other file types and big photos', async () => {
+    await assertFails(save('alice', 'https://evil.example/a.png'));
+    await assertFails(save('alice', 'data:image/svg+xml;base64,PHN2Zz4='));
+    await assertFails(save('alice', 'data:text/html;base64,PGgxPg=='));
+    await assertFails(save('alice', 'data:image/webp;base64,' + 'A'.repeat(30000)));
+    await assertFails(save('alice', { not: 'a photo' }));
+  });
+
+  it('keeps it private: nobody else can read or change it', async () => {
+    await assertFails(getDoc(doc(as('bob'), 'users', 'alice')));
+    await assertFails(setDoc(doc(as('bob'), 'users', 'alice'), { photo: 'data:image/webp;base64,UklGRiQA' }, { merge: true }));
+  });
+});
