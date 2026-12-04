@@ -87,7 +87,14 @@ People pay friends and shops in PhonePe, Paytm, BHIM, super.money and Google Pay
 5. Share page: on-device OCR, review card, save.
 6. Duplicate check: the `source` field, rules, rules tests, MCP connector.
 7. Pay & split: UPI ID on the profile, `upi://pay` button.
-8. Feature flag on. Take down the share-test deployment.
+8. Feature flag on: the deploy reads the `VITE_UPI_SHARE` repository variable (DEPLOYMENT.md). Set it after the phone check below. The share-test deployment is already taken down (5 Dec 2026).
+
+**Phone check before the flag goes on** (installed Splitr, Android Chrome):
+- [ ] Share a receipt from each of PhonePe, BHIM, super.money, Paytm and Google Pay: Splitr is in the share sheet and the card shows the right amount, payee and date (or leaves them empty).
+- [ ] The same receipt shared twice into a group shows the duplicate warning.
+- [ ] Airplane mode: the app opens and a second share still reads (OCR files cached).
+- [ ] A new deploy reaches the phone (auto-update) and the share target still works after it.
+- [ ] Pay in Settle Up opens a UPI app with the amount filled in; coming back asks whether it went through.
 
 ## 11. Drift check (answer at every milestone)
 
