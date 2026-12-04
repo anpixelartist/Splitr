@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import type { Expense } from '../../../src/types';
 import { splitEqually, validateExpense } from '../../../src/lib/settlement';
+import { resolveId } from '../../../src/lib/claims';
 import { UserFacingError, currencyOf, digitsOf, moneyIn, peopleIn, pickGroup, pickPerson } from '../group';
-import { WRITES, run, type RegisterTool } from './common';
+import { REPEAT_WINDOW_MS, WRITES, createOnce, run, stableId, timeOf, type RegisterTool } from './common';
 import { groupInput } from './groupSummary';
 
 // Saves an expense exactly as the app's addExpense does (GroupContext.tsx):
@@ -15,7 +16,9 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
       'Adds an expense to a Splitr group, like "Add ₹1,200 for dinner in Goa Trip, I paid, split with Priya and Amit". ' +
       'By default the person who asks paid and it is split equally between everyone in the group. ' +
       'Use split_between for an equal split between some people, or exact_shares for set amounts. ' +
-      'Confirm the details with the user before calling. Expenses can be edited or deleted only in the app.',
+      'Confirm the details with the user before calling, and call it once per expense. ' +
+      'An identical expense saved by the user in the last 10 minutes is not saved again (the result says so). ' +
+      'Expenses can be edited or deleted only in the app.',
     inputSchema: z.object({
       group: groupInput,
       description: z.string().min(1).max(200).describe('What it was for, e.g. "Dinner at the shack".'),
@@ -25,6 +28,8 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
         .describe('Split equally between these people (names; "me" for the user). Leave out for everyone in the group.'),
       exact_shares: z.array(z.object({ person: z.string(), amount: z.number().nonnegative() })).optional()
         .describe('Set amounts per person instead of an equal split. They must add up to the total.'),
+      allow_duplicate: z.boolean().optional()
+        .describe('Only when the user confirms they really have a second, identical expense within 10 minutes.'),
     }),
     annotations: WRITES,
   }, (args) => run(async () => {
@@ -55,20 +60,43 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
     const problem = validateExpense({ amount, paidBy, splits }, people.map(p => p.id), digits);
     if (problem) throw new UserFacingError(problem);
 
+    const money = moneyIn(group);
+    const now = Date.now();
+    const sharesKey = (s: Expense['splits']) =>
+      s.map(x => `${resolveId(group.claims, x.userId)}:${Math.round(x.amount * 100)}`).sort().join(',');
+    const alreadySaved = (e: { id?: unknown; createdAt?: unknown }) =>
+      `Already saved in ${group.name} at ${timeOf(String(e.createdAt))}: "${description}", ${money(amount)} (expense id ${e.id}). ` +
+      'Not saved again. If the user really has a second, identical expense, ask them, then call add_expense again with allow_duplicate: true.';
+
+    // The same expense, added by me in the last 10 minutes: a repeated call
+    if (!args.allow_duplicate) {
+      const { expenses } = await session.groupData(group);
+      const repeat = expenses.find(e => e.createdBy === session.uid
+        && Math.abs(now - Date.parse(e.createdAt)) < REPEAT_WINDOW_MS
+        && e.description.trim().toLowerCase() === description.toLowerCase()
+        && Math.round(e.amount * 100) === Math.round(amount * 100)
+        && e.paidBy === resolveId(group.claims, paidBy)
+        && sharesKey(e.splits) === sharesKey(splits));
+      if (repeat) return alreadySaved(repeat);
+    }
+
     const expense: Expense = {
-      id: crypto.randomUUID(),
+      // Two identical calls at once get the same id, so only one is saved
+      id: args.allow_duplicate
+        ? crypto.randomUUID()
+        : await stableId([session.uid, group.id, description.toLowerCase(), Math.round(amount * 100), paidBy, sharesKey(splits)], now),
       groupId: group.id,
       description,
       amount,
       paidBy,
       splits,
       createdBy: session.uid,
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(now).toISOString(),
     };
     const db = await session.db();
-    await db.commit([{ path: `groups/${group.id}/expenses/${expense.id}`, data: expense, mustNotExist: true }]);
+    const existing = await createOnce(db, { path: `groups/${group.id}/expenses/${expense.id}`, data: expense });
+    if (existing) return alreadySaved(existing);
 
-    const money = moneyIn(group);
     const name = (id: string) => (id === session.uid ? 'you' : people.find(p => p.id === id)!.name);
     return [
       `Saved in ${group.name}: "${description}", ${money(amount)}, paid by ${name(paidBy)}.`,

@@ -42,6 +42,19 @@ function page(title: string, body: string, headers = new Headers(), status = 200
   headers.set('Cache-Control', 'no-store');
   headers.set('Referrer-Policy', 'no-referrer');
   headers.set('X-Frame-Options', 'DENY');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  // This page handles the person's Firebase refresh token. Enforced: nothing
+  // can frame it, change its base URL or load plugins. Reported only, until
+  // checked against a real Google sign-in: where scripts and connections may go.
+  headers.set('Content-Security-Policy', "base-uri 'none'; object-src 'none'; frame-ancestors 'none'");
+  headers.set('Content-Security-Policy-Report-Only', [
+    "default-src 'none'",
+    "script-src 'unsafe-inline' https://www.gstatic.com https://apis.google.com",
+    "connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
+    'frame-src https://*.firebaseapp.com https://*.web.app https://accounts.google.com',
+    "style-src 'unsafe-inline'",
+    "img-src 'self' data:",
+  ].join('; '));
   return new Response(`<!doctype html>
 <html lang="en">
 <head>

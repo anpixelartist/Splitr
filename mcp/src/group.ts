@@ -19,7 +19,26 @@ export type GroupData = {
 const byNewest = (a: { createdAt: string }, b: { createdAt: string }) =>
   new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
 
-const asGroup = (d: Doc & { id: string }) => ({ ...d, id: d.id }) as unknown as Group;
+/**
+ * Text that group members typed (names, descriptions) goes to the assistant:
+ * keep it to one line without control characters, and cap its length, so it
+ * reads as data and can't pose as part of the tool's own answer.
+ */
+export const memberText = (s: unknown, max: number): string =>
+  typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '';
+
+const cleanMap = (m: unknown) => Object.fromEntries(
+  Object.entries((m ?? {}) as Record<string, unknown>).map(([k, v]) => [k, memberText(v, 80)]));
+
+const asGroup = (d: Doc & { id: string }) => ({
+  ...d,
+  id: d.id,
+  name: memberText(d.name, 80),
+  memberNames: cleanMap(d.memberNames),
+  participants: Array.isArray(d.participants)
+    ? (d.participants as { id: string; name: unknown }[]).map(p => ({ ...p, name: memberText(p.name, 80) }))
+    : d.participants,
+}) as unknown as Group;
 
 /** Groups I'm a member of (the only list query firestore.rules allows). */
 export async function listMyGroups(db: Firestore, uid: string): Promise<Group[]> {
@@ -34,7 +53,9 @@ export async function loadGroupData(db: Firestore, group: Group): Promise<GroupD
   ]);
   // Timestamps already arrive as milliseconds (see firestore.ts), matching
   // the app's readExpense/readSettlement.
-  const expenses = (exp as unknown as Expense[]).sort(byNewest);
+  const expenses = (exp as unknown as Expense[])
+    .map(e => ({ ...e, description: memberText(e.description, 200) }))
+    .sort(byNewest);
   const settlements = (sett as unknown as SettlementRecord[]).sort(byNewest);
   const resolved = applyClaims(expenses, settlements, group.claims);
   return { group, ...resolved };

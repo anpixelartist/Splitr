@@ -16,14 +16,17 @@ export const env: Env = {
 
 const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export const fakeIdToken = (uid: string, aud = env.FIREBASE_PROJECT_ID, provider = 'google.com') =>
-  `${b64url({ alg: 'none' })}.${b64url({ aud, user_id: uid, sub: uid, firebase: { sign_in_provider: provider } })}.sig`;
+  `${b64url({ alg: 'none' })}.${b64url({ aud, iss: `https://securetoken.google.com/${aud}`, user_id: uid, sub: uid, firebase: { sign_in_provider: provider } })}.sig`;
 
 /**
  * A fake backend. `docs` maps paths ("groups/G1", "groups/G1/expenses/e1")
  * to plain objects. Reads are filtered like a member-only rule would: a
  * group's subcollections are readable only by its members.
  */
-export function fakeBackend(docs: Record<string, Doc>, uid: string) {
+export function fakeBackend(initial: Record<string, Doc>, uid: string, opts: { persist?: boolean } = {}) {
+  // With persist, commits are stored (server times become Date.now()), and
+  // creating a document that exists fails, as it does in Firestore.
+  const docs: Record<string, Doc> = opts.persist ? { ...initial } : initial;
   const calls: { method: string; url: string; body?: unknown }[] = [];
   const root = `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
   const raw = (path: string) => ({ name: `${root}/${path}`, fields: encodeFields(docs[path]) });
@@ -46,7 +49,19 @@ export function fakeBackend(docs: Record<string, Doc>, uid: string) {
       if (value !== uid) return denied();
       return json(hits.map(p => ({ document: raw(p) })));
     }
-    if (path === ':commit') return json({ writeResults: [] });
+    if (path === ':commit') {
+      if (!opts.persist) return json({ writeResults: [] });
+      const writes = body.writes as { update: { name: string; fields: Record<string, never> }; currentDocument?: { exists: boolean }; updateTransforms?: { fieldPath: string }[] }[];
+      const at = (w: (typeof writes)[number]) => w.update.name.slice(root.length + 1);
+      if (writes.some(w => w.currentDocument?.exists === false && docs[at(w)])) {
+        return json({ error: { status: 'ALREADY_EXISTS', message: 'Document already exists' } }, 409);
+      }
+      for (const w of writes) {
+        const times = Object.fromEntries((w.updateTransforms ?? []).map(t => [t.fieldPath, Date.now()]));
+        docs[at(w)] = { ...docs[at(w)], ...decodeFields(w.update.fields), ...times };
+      }
+      return json({ writeResults: [] });
+    }
     const segments = path.split('/');
     if (segments.length % 2 === 1) {
       // A collection: groups/{gid}/expenses
@@ -60,7 +75,7 @@ export function fakeBackend(docs: Record<string, Doc>, uid: string) {
     return json(raw(path));
   }) as typeof fetch;
 
-  return { fetch: fetchFn, calls, decode: decodeFields };
+  return { fetch: fetchFn, calls, docs, decode: decodeFields };
 }
 
 /** Calls one tool through the MCP HTTP handler and returns its text. */

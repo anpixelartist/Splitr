@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { callTool, fakeBackend } from '../helpers';
+import type { Doc } from '../../src/firestore';
 import { NOW, docs, me } from '../fixture';
 
 // Runs a write tool and returns its text plus the Firestore writes it sent.
-async function write(name: string, args: Record<string, unknown>) {
-  const backend = fakeBackend(docs, 'u1');
+async function write(name: string, args: Record<string, unknown>, from: Record<string, Doc> = docs) {
+  const backend = fakeBackend(from, 'u1');
   const result = await callTool(backend.fetch, me, name, args, NOW);
   const writes = backend.calls
     .filter(c => c.url.endsWith(':commit'))
@@ -89,7 +90,8 @@ describe('record_payment', () => {
   });
 
   it('records the full amount owed to me as confirmed', async () => {
-    const { text, writes } = await write('record_payment', { group: 'GOA111', from: 'Priya', to: 'me' });
+    const { 'groups/GOA111/settlements/s2': _pending, ...noPending } = docs;
+    const { text, writes } = await write('record_payment', { group: 'GOA111', from: 'Priya', to: 'me' }, noPending);
     expect(fieldsOf(writes[0])).toMatchObject({ from: 'u2', to: 'u1', amount: '200', status: 'confirmed' });
     expect(text).toContain('Priya paid you ₹200.00');
   });
@@ -134,5 +136,55 @@ describe('confirm_payment / reject_payment', () => {
     expect(done).toMatchObject({ isError: true, writes: [] });
     const missing = await write('confirm_payment', { group: 'GOA111', payment_id: 'nope' });
     expect(missing.text).toContain("There's no payment nope");
+  });
+});
+
+describe('saving once', () => {
+  const run = (backend: ReturnType<typeof fakeBackend>, name: string, args: Record<string, unknown>) =>
+    callTool(backend.fetch, me, name, args, NOW);
+  const saved = (backend: ReturnType<typeof fakeBackend>, kind: string) =>
+    Object.keys(backend.docs).filter(p => p.startsWith(`groups/GOA111/${kind}/`) && !(p in docs));
+
+  it('saves the same expense once when the call comes twice', async () => {
+    const backend = fakeBackend(docs, 'u1', { persist: true });
+    const args = { group: 'GOA111', description: 'Boat ride', amount: 1000 };
+    expect((await run(backend, 'add_expense', args)).text).toContain('Saved in Goa Trip');
+    const again = await run(backend, 'add_expense', { ...args, description: ' boat ride ' });
+    expect(again.isError).toBe(false);
+    expect(again.text).toContain('Already saved in Goa Trip at 12:00 UTC');
+    expect(again.text).toContain('Not saved again');
+    expect(saved(backend, 'expenses')).toHaveLength(1);
+  });
+
+  it('saves one expense when two identical calls arrive at once', async () => {
+    const backend = fakeBackend(docs, 'u1', { persist: true });
+    const args = { group: 'GOA111', description: 'Boat ride', amount: 1000 };
+    const both = await Promise.all([run(backend, 'add_expense', args), run(backend, 'add_expense', args)]);
+    expect(both.map(r => r.isError)).toEqual([false, false]);
+    expect(saved(backend, 'expenses')).toHaveLength(1);
+  });
+
+  it('saves a second identical expense when the user says so', async () => {
+    const backend = fakeBackend(docs, 'u1', { persist: true });
+    const args = { group: 'GOA111', description: 'Boat ride', amount: 1000 };
+    await run(backend, 'add_expense', args);
+    expect((await run(backend, 'add_expense', { ...args, allow_duplicate: true })).text).toContain('Saved in Goa Trip');
+    expect(saved(backend, 'expenses')).toHaveLength(2);
+  });
+
+  it('does not record a payment again while the first is waiting to be confirmed', async () => {
+    const backend = fakeBackend(docs, 'u1', { persist: true });
+    const first = await run(backend, 'record_payment', { group: 'flat', to: 'Priya' });
+    expect(first.text).toContain('Recorded in Flat');
+    const again = await run(backend, 'record_payment', { group: 'flat', to: 'Priya' });
+    expect(again.isError).toBe(true);
+    expect(again.text).toContain('Already recorded');
+    expect(Object.keys(backend.docs).filter(p => p.startsWith('groups/FLAT22/settlements/') && !(p in docs))).toHaveLength(1);
+  });
+
+  it('points the receiver to confirm_payment instead of recording again', async () => {
+    const { text, isError } = await run(fakeBackend(docs, 'u1'), 'record_payment', { group: 'GOA111', from: 'Priya', to: 'me' });
+    expect(isError).toBe(true);
+    expect(text).toContain('confirm it with confirm_payment');
   });
 });

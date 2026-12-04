@@ -1,5 +1,5 @@
 import type { McpServer, CallToolResult } from '@modelcontextprotocol/server';
-import { FirestoreError } from '../firestore';
+import { FirestoreError, type Doc, type Firestore, type Write } from '../firestore';
 import { FirebaseAuthError } from '../token';
 import { UserFacingError } from '../group';
 import type { Session } from '../session';
@@ -38,5 +38,36 @@ export const day = (v: string | number) => formatDate(v, 'en-GB');
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Tools that save something: the assistant should check with the user first. */
-export const WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+/** Tools that change balances: marked destructive so assistants always check with the user first. */
+export const WRITES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
+
+// ─── Saving once ─────────────────────────────────────────────────────────────
+// Assistants and their connections sometimes send the same call twice (a
+// retry after a timeout, or two identical calls at once). Writes get an id
+// made from what they save plus a 10-minute window, so a repeat lands on the
+// same document, and Firestore refuses to create it twice.
+
+export const REPEAT_WINDOW_MS = 10 * 60 * 1000;
+
+/** The same parts within the same 10 minutes give the same id. */
+export async function stableId(parts: unknown[], now: number): Promise<string> {
+  const data = new TextEncoder().encode(JSON.stringify([...parts, Math.floor(now / REPEAT_WINDOW_MS)]));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return [...hash].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
+/** Creates the document. Returns null, or the document that already existed (the same call came twice). */
+export async function createOnce(db: Firestore, w: Write): Promise<Doc | null> {
+  try {
+    await db.commit([{ ...w, mustNotExist: true }]);
+    return null;
+  } catch (err) {
+    // Whether Firestore reports "exists" or the rules refuse an overwrite, check
+    const existing = err instanceof FirestoreError ? await db.get(w.path).catch(() => null) : null;
+    if (existing) return existing;
+    throw err;
+  }
+}
+
+/** "14:02 UTC" */
+export const timeOf = (v: string | number) => new Date(v).toISOString().slice(11, 16) + ' UTC';
