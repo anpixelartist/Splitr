@@ -417,6 +417,42 @@ describe('deleting a whole group', () => {
 });
 
 // Each of these was possible before (see the private security advisories).
+describe('UPI IDs for Pay & split', () => {
+  const payId = (db: Firestore, uid: string) => doc(db, 'groups', GID, 'payIds', uid);
+
+  it('each member sets only their own, in UPI ID form', async () => {
+    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis' }));
+    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: '9876543210@ybl' }));
+    await assertFails(setDoc(payId(as('bob'), 'alice'), { upiId: 'bob.k@okaxis' }));        // someone else's
+    await assertFails(setDoc(payId(as('dave'), 'dave'), { upiId: 'dave@okaxis' }));        // not a member
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'Bob@OkAxis' }));            // not normalised
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'javascript:alert(1)' }));
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob@okaxis', phone: '98' }));
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 42 }));
+  });
+
+  it('only members can read them', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'groups', GID, 'payIds', 'alice'), { upiId: 'alice@okaxis' });
+    });
+    await assertSucceeds(getDoc(payId(as('bob'), 'alice')));
+    await assertSucceeds(getDocs(collection(as('bob'), 'groups', GID, 'payIds')));
+    await assertFails(getDoc(payId(as('dave'), 'alice')));
+    await assertFails(getDocs(collection(as('dave'), 'groups', GID, 'payIds')));
+    await assertFails(getDoc(payId(anon(), 'alice')));
+  });
+
+  it('can be removed by their owner or when the group is purged', async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'groups', GID, 'payIds', 'alice'), { upiId: 'alice@okaxis' });
+      await setDoc(doc(ctx.firestore(), 'groups', GID, 'payIds', 'bob'), { upiId: 'bob@okaxis' });
+    });
+    await assertFails(deleteDoc(payId(as('bob'), 'alice')));
+    await assertSucceeds(deleteDoc(payId(as('bob'), 'bob')));
+    await assertSucceeds(deleteDoc(payId(as('alice'), 'alice')));
+  });
+});
+
 describe('only people in the group', () => {
   // A group that lists its placeholders, as the app now writes them
   const listPlaceholders = () => env.withSecurityRulesDisabled(async ctx => {

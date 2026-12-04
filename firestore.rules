@@ -291,6 +291,21 @@ service cloud.firestore {
         allow delete: if canPurge(groupAt(gid));
       }
 
+      // ── UPI IDs for Pay & split ───────────────────────────────────────────
+      // Each member may publish their own UPI ID to the group, so others can
+      // pay them. Only members can read it (the group doc itself can be read
+      // by anyone with the code, so it isn't kept there). Same check:
+      // normaliseUpiId in src/lib/upi.ts.
+      match /payIds/{memberId} {
+        allow read: if isMemberOf(groupAt(gid));
+        allow create, update: if isMemberOf(groupAt(gid))
+          && request.auth.uid == memberId
+          && hasExactly(['upiId'])
+          && request.resource.data.upiId is string
+          && request.resource.data.upiId.matches('^[a-z0-9._-]{2,64}@[a-z][a-z0-9.-]{1,32}$');
+        allow delete: if signedIn() && (request.auth.uid == memberId || canPurge(groupAt(gid)));
+      }
+
       // ── Settlement payments ───────────────────────────────────────────────
       // A payment counts once the receiver confirms it. It is confirmed from
       // the start only when the receiver records it, or the receiver is a
