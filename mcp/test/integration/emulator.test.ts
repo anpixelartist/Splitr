@@ -57,7 +57,7 @@ describe.skipIf(!AUTH || !FIRESTORE)('connector against the emulators', () => {
     bob = { ...(await signUp(`bob-${run}@example.com`)), name: 'Bob' };
     const group = (gid: string, name: string, owner: Props) => ({
       id: gid, name, members: [owner.uid], admins: [owner.uid], createdBy: owner.uid,
-      memberNames: { [owner.uid]: owner.name }, participants: [{ id: 'p1', name: 'Rahul' }],
+      memberNames: { [owner.uid]: owner.name }, participants: [{ id: 'p1', name: 'Rahul' }], participantIds: ['p1'],
       currency: 'INR', createdAt: new Date().toISOString(),
     });
     await admin.commit([

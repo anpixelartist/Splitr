@@ -61,7 +61,7 @@ export const registerRecordPayment: RegisterTool = (server, { session, now = Dat
       amount: Math.round(amount * 100) / 100,
       recordedBy: session.uid,
       createdAt: new Date().toISOString(),
-      status: initialStatus(session.uid, to.id, group.members),
+      status: initialStatus(session.uid, to.id, group),
     };
     const db = await session.db();
     await db.commit([{
