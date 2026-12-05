@@ -30,6 +30,11 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     environment: production
+    # id-token: lets this job ask GitHub for a short-lived token that Google
+    # accepts instead of a stored key (Workload Identity Federation)
+    permissions:
+      contents: read
+      id-token: write
     env:
       VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
       VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -54,24 +59,46 @@ jobs:
       - name: Check deploy settings are present
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          WIF_SERVICE_ACCOUNT: ${{ vars.GCP_WIF_SERVICE_ACCOUNT }}
         run: |
           missing=0
           for v in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID \
                    VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
             if [ -z "${!v}" ]; then echo "::error::Repository secret $v is not set"; missing=1; fi
           done
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is not set"; missing=1; fi
+          # Either keyless sign-in (both variables) or the stored key
+          if [ -n "$WIF_PROVIDER" ] && [ -z "$WIF_SERVICE_ACCOUNT" ]; then
+            echo "::error::Variable GCP_WIF_SERVICE_ACCOUNT is not set (needed with GCP_WIF_PROVIDER)"; missing=1
+          elif [ -z "$WIF_PROVIDER" ] && [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::Set the GCP_WIF_* variables (keyless, see DEPLOYMENT.md) or the FIREBASE_SERVICE_ACCOUNT secret"; missing=1
+          fi
           exit $missing
 
       - run: npm run build
+
+      # Keyless: GitHub's short-lived token is swapped for Google credentials
+      # that last about an hour. Used once the two GCP_WIF_* variables are set.
+      - name: Sign in to Google Cloud without a key
+        if: vars.GCP_WIF_PROVIDER != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_WIF_SERVICE_ACCOUNT }}
 
       - name: Deploy hosting and Firestore rules
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          key="$RUNNER_TEMP/firebase-sa.json"
-          trap 'rm -f "$key"' EXIT
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$key"
-          GOOGLE_APPLICATION_CREDENTIALS="$key" npx firebase deploy \
+          if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+            echo "Signed in without a key (Workload Identity Federation)"
+          else
+            # Until keyless sign-in is set up: the stored key, removed on exit
+            key="$RUNNER_TEMP/firebase-sa.json"
+            trap 'rm -f "$key"' EXIT
+            printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$key"
+            export GOOGLE_APPLICATION_CREDENTIALS="$key"
+          fi
+          npx firebase deploy \
             --only hosting,firestore --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive \
             --message "Deploy ${GITHUB_SHA::7}"
