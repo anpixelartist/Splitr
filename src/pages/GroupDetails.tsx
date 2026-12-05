@@ -6,6 +6,7 @@ import { useGroup, DELETE_UNDO_MS } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
 import { useMarkSeenWhileOpen } from '../context/PrefsContext';
 import { recordGroupUse } from '../lib/groupUse';
+import { savePosition } from '../lib/position';
 import { ArrowLeft, Share2, Plus, Crown, Trash2, CheckCircle2, MoreHorizontal, LogOut, ChevronDown, ChevronRight, SearchX, UserPlus, Loader2, Copy, ArrowRight, X, Pencil, ShieldCheck, ShieldOff, Unlink } from 'lucide-react';
 import { calculateBalances, calculateSettlements, isSettled } from '../lib/settlement';
 import { AddExpenseModal } from '../components/AddExpenseModal';
@@ -149,6 +150,26 @@ export const GroupDetails: React.FC = () => {
     [counted, confirmedPayments],
   );
   const settlementPlan = useMemo(() => calculateSettlements(balances), [balances]);
+
+  // Home adds up my balance across groups from what each group last showed me
+  // (lib/position.ts), so it needs no reads of its own. Waits a moment so a
+  // half-loaded list is never written, and forgets the group instead when it
+  // looks unloaded (activity says there was something, the lists are empty).
+  const myUid = user?.uid;
+  const activityN = shownGroup?.activity?.n ?? 0;
+  useEffect(() => {
+    if (!myUid || !id || !isMember || !shownGroup) return;
+    const timer = setTimeout(() => {
+      if (activityN > 0 && expenses.length === 0 && settlementRecords.length === 0) {
+        savePosition(myUid, id, null);
+        return;
+      }
+      const toConfirmNow = pendingPayments.filter(r =>
+        allowedActions(r, myUid, { memberUids: shownGroup.members, isAdmin }).includes('confirmed')).length;
+      savePosition(myUid, id, { b: balances[myUid]?.netBalance ?? 0, p: toConfirmNow, n: activityN });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [myUid, id, isMember, shownGroup, activityN, expenses.length, settlementRecords.length, pendingPayments, balances, isAdmin]);
   const { groupSpend, yourShare } = useMemo(() => ({
     groupSpend: counted.expenses.reduce((sum, e) => sum + e.amount, 0),
     yourShare: counted.expenses.reduce((sum, e) => sum + (e.splits.find(s => s.userId === user?.uid)?.amount ?? 0), 0),
