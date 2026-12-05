@@ -12,6 +12,7 @@ import { calculateBalances, isSettled, validateExpense } from '../lib/settlement
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
 import { initialStatus } from '../lib/payments';
 import { ledger } from '../lib/ledger';
+import { isReceiptKey, newReceiptKey } from '../lib/receipts/key';
 import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
 import { readGroup, MAX_ACTIVITY_STEP } from '../lib/activity';
 import { v4 as uuidv4 } from 'uuid';
@@ -29,6 +30,8 @@ const groupDoc = (gid: string) => doc(db, 'groups', gid);
 const expensesCol = (gid: string) => collection(db, 'groups', gid, 'expenses');
 // Members' UPI IDs for Pay & split: one doc per member, readable by members only
 const payIdsCol = (gid: string) => collection(db, 'groups', gid, 'payIds');
+// Group secrets only members can read (groups/{gid}/keys/receipts)
+const receiptKeyDoc = (gid: string) => doc(db, 'groups', gid, 'keys', 'receipts');
 const settlementsCol = (gid: string) => collection(db, 'groups', gid, 'settlements');
 
 // ─── localStorage helpers ───────────────────────────────────────────────────
@@ -141,6 +144,8 @@ interface GroupContextType {
   /** Admins: undo a wrong claim. */
   unlinkClaim: (participantId: string) => Promise<void>;
   addExpense: (expense: Omit<Expense, 'id' | 'createdAt' | 'createdBy'>) => Promise<void>;
+  /** This group's key for hashing shared receipts (lib/receipts/key.ts); undefined offline or local-only */
+  receiptKey: () => Promise<string | undefined>;
   /** The person who added it, or an admin. Keeps its date and position. */
   updateExpense: (id: string, changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits'>) => Promise<void>;
   /** Hides it now and deletes it after DELETE_UNDO_MS unless undone. */
@@ -170,6 +175,7 @@ const GroupContext = createContext<GroupContextType>({
   claimParticipant: async () => {},
   unlinkClaim: async () => {},
   addExpense: async () => {},
+  receiptKey: async () => undefined,
   updateExpense: async () => {},
   deleteExpense: async () => {},
   undoDeleteExpense: () => {},
@@ -499,7 +505,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     let refs: DocumentReference[];
     try {
       const [exp, sett, pay] = await Promise.all([getDocs(expensesCol(gid)), getDocs(settlementsCol(gid)), getDocs(payIdsCol(gid))]);
-      refs = [...exp.docs.map(d => d.ref), ...sett.docs.map(d => d.ref), ...pay.docs.map(d => d.ref)];
+      refs = [...exp.docs.map(d => d.ref), ...sett.docs.map(d => d.ref), ...pay.docs.map(d => d.ref), receiptKeyDoc(gid)];
     } catch {
       refs = [
         ...knownExpenses.map(e => doc(expensesCol(gid), e.id)),
@@ -623,6 +629,28 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.error('[Splitr] join failed', err);
       return navigator.onLine ? 'error' : 'offline';
+    }
+  };
+
+  // The group's receipt key: read it, or make it if this is the first shared
+  // receipt here. Two members making one at once is fine: the rules let only
+  // the first be created, and the other reads it back.
+  const receiptKey = async (): Promise<string | undefined> => {
+    if (!currentGroupId || !uid || !isFirebaseConfigured) return undefined;
+    const ref = receiptKeyDoc(currentGroupId);
+    try {
+      const found = (await getDoc(ref)).data()?.key;
+      if (isReceiptKey(found)) return found;
+      const key = newReceiptKey();
+      try {
+        await setDoc(ref, { key });
+        return key;
+      } catch {
+        const again = (await getDoc(ref)).data()?.key;
+        return isReceiptKey(again) ? again : undefined;
+      }
+    } catch {
+      return undefined; // offline: the expense is saved without its receipt check
     }
   };
 
@@ -886,7 +914,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       groups, currentGroup, currentGroupStatus, setCurrentGroupId,
       expenses: resolved.expenses, settlementRecords: resolved.settlements,
       loading, isAdmin, isMember,
-      createGroup, joinGroup, claimParticipant, unlinkClaim,
+      createGroup, joinGroup, claimParticipant, unlinkClaim, receiptKey,
       addExpense, updateExpense, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
       promoteToAdmin, demoteAdmin, deleteGroup, leaveGroup,
       getUsersInGroup, getMemberName,

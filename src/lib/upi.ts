@@ -28,5 +28,16 @@ export function upiPayLink(p: { upiId: string; name: string; amount: number; not
   return `upi://pay?${q.toString().replace(/\+/g, '%20')}`;
 }
 
+/**
+ * A UPI ID for showing to other people: the first two characters, then dots,
+ * then the bank handle ("ra•••@okaxis"). Many UPI IDs are phone numbers.
+ */
+export function maskUpiId(upiId: string): string {
+  const id = normaliseUpiId(upiId);
+  if (!id) return '•••';
+  const [name, bank] = id.split('@');
+  return `${name.slice(0, 2)}•••@${bank}`;
+}
+
 /** upi:// links only open an app on Android phones */
 export const canOpenUpiLinks = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normaliseUpiId, upiPayLink } from './upi';
+import { maskUpiId, normaliseUpiId, upiPayLink } from './upi';
 
 describe('normaliseUpiId', () => {
   it('accepts UPI IDs, trimmed and lowercased', () => {
@@ -30,5 +30,13 @@ describe('upiPayLink', () => {
     const q = new URLSearchParams(upiPayLink({ upiId: 'ab@ybl', name: 'A&pa=evil@ybl', amount: 1, note: '?x=1#y' })!.slice(10));
     expect(q.get('pa')).toBe('ab@ybl');
     expect(q.getAll('pa')).toHaveLength(1);
+  });
+});
+
+describe('maskUpiId', () => {
+  it('shows only the start and the bank handle', () => {
+    expect(maskUpiId('ravi.kumar@okaxis')).toBe('ra•••@okaxis');
+    expect(maskUpiId(' 9876543210@YBL ')).toBe('98•••@ybl');
+    expect(maskUpiId('not an id')).toBe('•••');
   });
 });

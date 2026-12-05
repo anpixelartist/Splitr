@@ -70,13 +70,6 @@ export type ExpenseSource = {
   refHash: string; // 64 lowercase hex characters
 };
 
-export const isExpenseSource = (v: unknown): v is ExpenseSource => {
-  const s = v as ExpenseSource | null;
-  return !!s && typeof s === 'object' && Object.keys(s).length === 3 && s.kind === 'upi'
-    && (RECEIPT_APPS as readonly string[]).includes(s.app)
-    && typeof s.refHash === 'string' && /^[0-9a-f]{64}$/.test(s.refHash);
-};
-
 // ── How an expense is split (see lib/splits.ts) ─────────────────────────────
 // Stored next to the resulting `splits`, which stay the source of truth for
 // balances. Only the fields for the chosen method are present.

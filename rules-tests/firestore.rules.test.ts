@@ -599,3 +599,25 @@ describe('profile photo', () => {
     await assertFails(setDoc(doc(as('bob'), 'users', 'alice'), { photo: 'data:image/webp;base64,UklGRiQA' }, { merge: true }));
   });
 });
+
+describe('group receipt key', () => {
+  const KEY = 'A'.repeat(43) + '=';
+  const keyDoc = (uid: string) => doc(as(uid), 'groups', GID, 'keys', 'receipts');
+
+  it('can be made once by a member and read by members only', async () => {
+    await assertSucceeds(setDoc(keyDoc('bob'), { key: KEY }));
+    await assertSucceeds(getDoc(keyDoc('alice')));
+    await assertFails(getDoc(keyDoc('stranger')));
+  });
+
+  it('is never replaced, and only a real key is accepted', async () => {
+    await assertFails(setDoc(keyDoc('stranger'), { key: KEY }));
+    await assertFails(setDoc(keyDoc('bob'), { key: 'short' }));
+    await assertFails(setDoc(keyDoc('bob'), { key: KEY, extra: 1 }));
+    await assertFails(setDoc(doc(as('bob'), 'groups', GID, 'keys', 'other'), { key: KEY }));
+    await assertSucceeds(setDoc(keyDoc('bob'), { key: KEY }));
+    await assertFails(setDoc(keyDoc('alice'), { key: 'B'.repeat(43) + '=' }));
+    await assertFails(deleteDoc(keyDoc('bob')));
+    await assertSucceeds(deleteDoc(keyDoc('alice'))); // admin, deleting the group
+  });
+});

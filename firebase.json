@@ -54,6 +54,24 @@
             "value": "public, max-age=31536000, immutable"
           }
         ]
+      },
+      {
+        "source": "/share",
+        "headers": [
+          {
+            "key": "Content-Security-Policy-Report-Only",
+            "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-y0MGfrXlx+uMD50VgYMrIo/Qx/zGfFqG0fGaGhXRbHM=' https://apis.google.com; connect-src 'self' https://*.googleapis.com https://apis.google.com; frame-src 'self' https://accounts.google.com https://*.firebaseapp.com; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+          }
+        ]
+      },
+      {
+        "source": "/tesseract/**",
+        "headers": [
+          {
+            "key": "Content-Security-Policy-Report-Only",
+            "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-y0MGfrXlx+uMD50VgYMrIo/Qx/zGfFqG0fGaGhXRbHM=' https://apis.google.com; connect-src 'self' https://*.googleapis.com https://apis.google.com; frame-src 'self' https://accounts.google.com https://*.firebaseapp.com; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
+          }
+        ]
       }
     ]
   },
