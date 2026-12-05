@@ -500,6 +500,11 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
               </div>
             )}
           </section>
+
+          <p className="text-xs text-gray-400 text-center pb-1">
+            Questions or problems?{' '}
+            <a href="mailto:splitr.support1@gmail.com" className="underline hover:text-blue-600">splitr.support1@gmail.com</a>
+          </p>
         </div>
       </div>
     </div>

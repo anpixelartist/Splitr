@@ -13,6 +13,8 @@ Please include what you found, the steps to reproduce it, and what someone could
 
 You'll get a reply within 7 days. We'll keep you updated while we fix it, and credit you in the advisory if you'd like.
 
+For general questions about Splitr that are not security-related, you can email splitr.support1@gmail.com. **Never send vulnerability details there.** Use the private advisory above.
+
 ## Scope
 
 - The web app (`src/`) and its Firestore security rules (`firestore.rules`)

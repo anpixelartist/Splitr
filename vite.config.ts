@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: 'Splitr',
           short_name: 'Splitr',
-          description: 'Local-first group expense and bill-settlement application.',
+          description: 'Split group expenses fairly and settle up. Works offline.',
           theme_color: '#f2f2f7',
           background_color: '#f2f2f7',
           display: 'standalone',

@@ -15,7 +15,7 @@ This guide puts Splitr online at a URL like **`https://splitr-yourname.web.app`*
 
 ## One-time setup (about 20 minutes)
 
-You need: a Google account, Node.js 20 or newer (`node -v`), and this repo.
+You need: a Google account, Node.js 20.19 or newer (CI uses 22) (`node -v`), and this repo.
 
 ### 1. Create the Firebase project
 1. Go to <https://console.firebase.google.com> and click **Create a project**.
@@ -105,7 +105,7 @@ Deploys show under the repo's **Actions** tab. To redeploy without a code change
 
 | Variable | Value | Turns on |
 |---|---|---|
-| `VITE_UPI_SHARE` | `1` | Sharing a UPI receipt to Splitr from PhonePe, Paytm, BHIM, super.money or Google Pay ([docs/upi-capture/vision.md](docs/upi-capture/vision.md)). Read on the phone; nothing is uploaded. Delete the variable and redeploy to turn it off. |
+| `VITE_UPI_SHARE` | `1` | Sharing a UPI receipt to Splitr from PhonePe, Paytm, BHIM, super.money or Google Pay ([docs/upi-capture/vision.md](docs/upi-capture/vision.md)). Read on the phone; nothing is uploaded. It is on in production; delete the variable and redeploy to turn it off. |
 
 **Undo a bad release:** Firebase console → **Hosting → Release history** → **Roll back** on the previous release (instant). Then revert the commit on `main` so the next deploy doesn't bring it back.
 
@@ -135,6 +135,8 @@ npm test            # app logic tests
 npm run deploy      # build + upload
 ```
 Installed apps pick up the new version automatically the next time they're opened (sometimes it takes closing and reopening once).
+
+Also run `npm run lint` and `npm run test:rules` (needs Java 11+) before deploying; CI does both.
 
 Only the rules changed? `npx firebase deploy --only firestore:rules` is faster.
 
@@ -181,7 +183,7 @@ Why reads stay low: the app keeps an offline copy of your data, so reopening it 
 ```bash
 npm run dev                # with .env.local → uses your real Firebase project
                            # without it      → "local-only mode", data stays in the browser
-npm test                   # unit tests (money logic)
+npm test                   # unit tests (money, splits, receipts, ...)
 npm run test:rules         # security-rules tests (needs Java 11+, uses the Firestore emulator)
 ```
 
