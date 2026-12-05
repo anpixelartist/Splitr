@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { hashRef } from '../lib/receipts';
+import { receiptRefHash } from '../lib/receipts/key';
+import { clearHandOff } from '../lib/receipts/handoff';
 import { useGroup } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
 import { X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { computeSplit, toSplits, type SplitProblem } from '../lib/splits';
-import type { Expense, SplitConfig, SplitMethod } from '../types';
+import type { Expense, ExpenseSource, SplitConfig, SplitMethod } from '../types';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
 import { ItemizedEditor } from './ItemizedEditor';
 import { newItem, type ChargeDraft, type ItemDraft } from './itemizedDrafts';
@@ -120,10 +123,27 @@ function toConfig(d: Drafts, people: string[]): SplitConfig {
 }
 
 export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, readOnly = false, settledBefore = false, onDelete, prefill }) => {
-  const { addExpense, updateExpense, currentGroup, expenses } = useGroup();
+  const { addExpense, updateExpense, currentGroup, expenses, receiptKey } = useGroup();
+  // A shared receipt's reference, hashed with this group's key (what gets
+  // saved), plus the older plain hash, so receipts added before still match
+  const receipt = !expense ? prefill?.receipt : undefined;
+  const [receiptHashes, setReceiptHashes] = useState<{ keyed?: string; plain: string } | null>(null);
+  useEffect(() => {
+    if (!receipt) return;
+    let live = true;
+    void (async () => {
+      const [key, plain] = await Promise.all([receiptKey(), hashRef(receipt.ref)]);
+      const keyed = key ? await receiptRefHash(key, receipt.ref) : undefined;
+      if (live) setReceiptHashes({ keyed, plain });
+    })();
+    return () => { live = false; };
+  }, [receipt, receiptKey]);
   // The same receipt shared before into this group
-  const duplicate = !expense && prefill?.source
-    ? expenses.find(e => e.source?.refHash === prefill.source!.refHash)
+  const duplicate = receiptHashes
+    ? expenses.find(e => !!e.source && (e.source.refHash === receiptHashes.keyed || e.source.refHash === receiptHashes.plain))
+    : undefined;
+  const source: ExpenseSource | undefined = receipt && receiptHashes?.keyed
+    ? { kind: 'upi', app: receipt.app, refHash: receiptHashes.keyed }
     : undefined;
   const { user } = useAuth();
   const currency = currentGroup?.currency ?? DEFAULT_CURRENCY;
@@ -229,7 +249,8 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
         )) { setSaving(false); return; }
         await updateExpense(expense.id, data);
       } else {
-        await addExpense({ groupId: currentGroup.id, ...data, ...(prefill?.source ? { source: prefill.source } : {}) });
+        await addExpense({ groupId: currentGroup.id, ...data, ...(source ? { source } : {}) });
+        if (receipt) clearHandOff();
       }
       setSaved(true);
       // Close after the animation plays

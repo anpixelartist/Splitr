@@ -1,14 +1,14 @@
 // Prefilling Add Expense from a link (/add?amount=450&desc=Swiggy) and
 // remembering which groups were used last, so the group picker can list them first.
 
-import type { ExpenseSource } from '../types';
+import type { SharedReceipt } from './receipts/handoff';
 
 export interface Prefill {
   /** A positive amount with at most two decimals, as typed text ("450", "12.5") */
   amount?: string;
   description?: string;
   /** Set only by the share page (never read from a link), to catch the same receipt twice */
-  source?: ExpenseSource;
+  receipt?: SharedReceipt;
 }
 
 /** Longest description the database accepts (firestore.rules validName) */

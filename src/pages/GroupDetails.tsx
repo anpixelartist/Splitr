@@ -21,8 +21,9 @@ import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
 import { effectiveStatus, allowedActions } from '../lib/payments';
 import { ledger } from '../lib/ledger';
+import { receiptFor } from '../lib/receipts/handoff';
 import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
-import { isExpenseSource, type Expense, type PaymentStatus, type SettlementRecord } from '../types';
+import { type Expense, type PaymentStatus, type SettlementRecord } from '../types';
 
 /** `value`, except that while `hold` is true it stays at what it was when holding began */
 function useHeldWhile<T>(value: T, hold: boolean): T {
@@ -72,7 +73,8 @@ export const GroupDetails: React.FC = () => {
   const [prefill, setPrefill] = useState<Prefill | undefined>(undefined);
   // The share page passes the receipt's hashed reference in navigation state, never in the link
   const location = useLocation();
-  const sharedSource = (location.state as { source?: unknown } | null)?.source;
+  // A receipt handed over by the share page (lib/receipts/handoff.ts)
+  const sharedReceipt = receiptFor((location.state as { receipt?: unknown } | null)?.receipt);
   const [openExpense, setOpenExpense] = useState<Expense | null>(null);
   const [isSettleOpen, setIsSettleOpen] = useState(false);
   // While an expense sheet is open the page behind it keeps showing what it
@@ -122,10 +124,10 @@ export const GroupDetails: React.FC = () => {
   const wantsAdd = searchParams.get('add') === '1';
   useEffect(() => {
     if (!wantsAdd || !isMember || !currentGroup) return;
-    setPrefill({ ...readPrefill(searchParams), ...(isExpenseSource(sharedSource) ? { source: sharedSource } : {}) });
+    setPrefill({ ...readPrefill(searchParams), ...(sharedReceipt ? { receipt: sharedReceipt } : {}) });
     setIsAddExpenseOpen(true);
     setSearchParams({}, { replace: true });
-  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams, sharedSource]);
+  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams, sharedReceipt]);
 
   // getUsersInGroup is now synchronous — reads from group.memberNames, no Firestore
   const groupUsers = useMemo(() => getUsersInGroup(), [getUsersInGroup]);

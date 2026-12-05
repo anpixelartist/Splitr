@@ -4,18 +4,19 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ReceiptText } from 'lucide-react';
 import { GroupPickList } from '../components/GroupPickList';
 import { clearShares, isShareId, readShare, type ShareMeta } from '../lib/shareInbox';
-import { hashRef, parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
+import { parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
+import { handOffReceipt, type SharedReceipt } from '../lib/receipts/handoff';
 import { readReceiptText } from '../lib/receipts/ocr';
 import { byRecent, defaultGroupFor, prefillParams } from '../lib/prefill';
 import { useGroup } from '../context/GroupContext';
 import { DEFAULT_CURRENCY, formatDate, formatMoney } from '../lib/money';
-import type { ExpenseSource, Group } from '../types';
+import type { Group } from '../types';
 
 const APP_NAMES: Record<ReceiptApp, string> = {
   phonepe: 'PhonePe', bhim: 'BHIM', supermoney: 'super.money', paytm: 'Paytm', gpay: 'Google Pay',
 };
 
-type Loaded = { parsed: ParsedReceipt; source?: ExpenseSource; rejected?: ShareMeta['rejected'] } | null;
+type Loaded = { parsed: ParsedReceipt; receipt?: SharedReceipt; rejected?: ShareMeta['rejected'] } | null;
 
 // One load per share, so React's double effect in development doesn't read a
 // share that the first run already deleted. How far it got goes to whichever
@@ -42,11 +43,10 @@ async function load(id: string): Promise<Loaded> {
       // Couldn't read the image: keep what the share text and file name gave
     }
   }
-  // Only the hash of the reference goes any further than this page
-  const source: ExpenseSource | undefined = parsed.ref
-    ? { kind: 'upi', app: parsed.app ?? 'other', refHash: await hashRef(parsed.ref) }
-    : undefined;
-  return { parsed, source, rejected: meta.rejected };
+  // The reference stays in memory: it's hashed with the chosen group's key
+  // (lib/receipts/key.ts), and only that hash is ever saved
+  const receipt: SharedReceipt | undefined = parsed.ref ? { app: parsed.app ?? 'other', ref: parsed.ref } : undefined;
+  return { parsed, receipt, rejected: meta.rejected };
 }
 
 /** /share?id=…: a receipt shared from a UPI app, read on this phone, then sent to a group's Add Expense */
@@ -86,7 +86,7 @@ export const SharePage: React.FC = () => {
     // A rupee amount only fills in a rupee group: ₹500 must never become £500
     const inr = (group.currency ?? DEFAULT_CURRENCY) === 'INR';
     const q = prefillParams({ amount: inr ? parsed?.amount : undefined, description: parsed?.payee });
-    navigate(`/group/${group.id}?${q}`, { replace: true, state: result?.source ? { source: result.source } : null });
+    navigate(`/group/${group.id}?${q}`, { replace: true, state: result?.receipt ? { receipt: handOffReceipt(result.receipt) } : null });
   };
 
   return (

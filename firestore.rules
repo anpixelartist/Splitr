@@ -343,6 +343,20 @@ service cloud.firestore {
         allow delete: if signedIn() && (request.auth.uid == memberId || canPurge(groupAt(gid)));
       }
 
+      // ── Group secrets ─────────────────────────────────────────────────────
+      // keys/receipts: a random key for hashing shared receipts' UPI
+      // references (src/lib/receipts/key.ts). Members only; made once by
+      // whoever shares the first receipt, then never changed.
+      match /keys/{name} {
+        allow read: if isMemberOf(groupAt(gid));
+        allow create: if isMemberOf(groupAt(gid))
+          && name == 'receipts'
+          && hasExactly(['key'])
+          && request.resource.data.key is string
+          && request.resource.data.key.matches('^[A-Za-z0-9+/]{43}=$');
+        allow delete: if canPurge(groupAt(gid));
+      }
+
       // ── Settlement payments ───────────────────────────────────────────────
       // A payment counts once the receiver confirms it. It is confirmed from
       // the start only when the receiver records it, or the receiver is a
