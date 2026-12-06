@@ -458,15 +458,22 @@ describe('deleting a whole group', () => {
 describe('UPI IDs for Pay & split', () => {
   const payId = (db: Firestore, uid: string) => doc(db, 'groups', GID, 'payIds', uid);
 
-  it('each member sets only their own, in UPI ID form', async () => {
-    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis' }));
-    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: '9876543210@ybl' }));
-    await assertFails(setDoc(payId(as('bob'), 'alice'), { upiId: 'bob.k@okaxis' }));        // someone else's
-    await assertFails(setDoc(payId(as('dave'), 'dave'), { upiId: 'dave@okaxis' }));        // not a member
-    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'Bob@OkAxis' }));            // not normalised
-    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'javascript:alert(1)' }));
-    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob@okaxis', phone: '98' }));
-    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 42 }));
+  // A profile with this UPI ID, as the app saves it (rules disabled, so time is fixed)
+  const CHANGED = new Date('2026-12-01T10:00:00Z');
+  const profile = (uid: string, upiId: string) => env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'users', uid), { name: uid, upiId, upiIdChangedAt: CHANGED });
+  });
+
+  it('a member shares only the UPI ID in their own profile, with when it changed', async () => {
+    await profile('bob', 'bob.k@okaxis');
+    await assertSucceeds(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis', changedAt: CHANGED }));
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'mallory@okaxis', changedAt: CHANGED })); // not in the profile
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis' }));                      // hides the change time
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis', changedAt: new Date('2020-01-01') }));
+    await assertFails(setDoc(payId(as('bob'), 'bob'), { upiId: 'bob.k@okaxis', changedAt: CHANGED, phone: '98' }));
+    await assertFails(setDoc(payId(as('bob'), 'alice'), { upiId: 'bob.k@okaxis', changedAt: CHANGED })); // someone else's
+    await profile('dave', 'dave@okaxis');
+    await assertFails(setDoc(payId(as('dave'), 'dave'), { upiId: 'dave@okaxis', changedAt: CHANGED })); // not a member
   });
 
   it('only members can read them', async () => {
@@ -619,5 +626,44 @@ describe('group receipt key', () => {
     await assertFails(setDoc(keyDoc('alice'), { key: 'B'.repeat(43) + '=' }));
     await assertFails(deleteDoc(keyDoc('bob')));
     await assertSucceeds(deleteDoc(keyDoc('alice'))); // admin, deleting the group
+  });
+});
+
+describe('changing your UPI ID', () => {
+  const now = Math.floor(Date.now() / 1000);
+  // A token as Firebase issues it: who signed in, how, and when
+  const signedIn = (uid: string, provider: string, secondsAgo: number): Firestore =>
+    env.authenticatedContext(uid, { auth_time: now - secondsAgo, firebase: { sign_in_provider: provider } })
+      .firestore() as unknown as Firestore;
+  const me = (db: Firestore) => doc(db, 'users', 'bob');
+  const setUpi = (db: Firestore, upiId: string) =>
+    setDoc(me(db), { upiId, upiIdChangedAt: serverTimestamp() }, { merge: true });
+
+  it('needs a Google sign-in in the last 5 minutes', async () => {
+    await assertSucceeds(setUpi(signedIn('bob', 'google.com', 60), 'bob@okaxis'));
+    await assertSucceeds(setUpi(signedIn('bob', 'google.com', 60), 'bob.new@okicici'));
+    await assertFails(setUpi(signedIn('bob', 'google.com', 10 * 60), 'mallory@okaxis'));   // an old session
+    await assertFails(setUpi(signedIn('bob', 'anonymous', 10), 'bob@okaxis'));             // a guest
+  });
+
+  it('is stamped with the server time, never one the app picks, and the time is never changed alone or dropped', async () => {
+    await assertFails(setDoc(me(signedIn('bob', 'google.com', 60)), { upiId: 'bob@okaxis' }, { merge: true }));
+    await assertFails(setDoc(me(signedIn('bob', 'google.com', 60)),
+      { upiId: 'bob@okaxis', upiIdChangedAt: new Date('2020-01-01') }, { merge: true }));
+    await assertSucceeds(setUpi(signedIn('bob', 'google.com', 60), 'bob@okaxis'));
+    await assertFails(updateDoc(me(signedIn('bob', 'google.com', 60)), { upiIdChangedAt: deleteField() }));
+    await assertFails(updateDoc(me(signedIn('bob', 'google.com', 60)), { upiIdChangedAt: new Date('2020-01-01') }));
+  });
+
+  it('only accepts a real UPI ID', async () => {
+    await assertFails(setUpi(signedIn('bob', 'google.com', 60), 'Bob@OkAxis'));
+    await assertFails(setUpi(signedIn('bob', 'google.com', 60), 'javascript:alert(1)'));
+  });
+
+  it('can always be removed, and other profile changes need no fresh sign-in', async () => {
+    await assertSucceeds(setUpi(signedIn('bob', 'google.com', 60), 'bob@okaxis'));
+    const later = signedIn('bob', 'google.com', 3 * 3600);
+    await assertSucceeds(updateDoc(me(later), { name: 'Robert' }));
+    await assertSucceeds(updateDoc(me(later), { upiId: deleteField(), upiIdChangedAt: deleteField() }));
   });
 });

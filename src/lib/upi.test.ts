@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskUpiId, normaliseUpiId, upiPayLink } from './upi';
+import { maskUpiId, normaliseUpiId, recentUpiChange, upiPayLink } from './upi';
 
 describe('normaliseUpiId', () => {
   it('accepts UPI IDs, trimmed and lowercased', () => {
@@ -38,5 +38,20 @@ describe('maskUpiId', () => {
     expect(maskUpiId('ravi.kumar@okaxis')).toBe('ra•••@okaxis');
     expect(maskUpiId(' 9876543210@YBL ')).toBe('98•••@ybl');
     expect(maskUpiId('not an id')).toBe('•••');
+  });
+});
+
+describe('recentUpiChange', () => {
+  const now = new Date('2026-12-06T15:00:00').getTime();
+  const hours = (h: number) => now - h * 3600_000;
+  it('says when the UPI ID changed in the last 48 hours', () => {
+    expect(recentUpiChange(hours(1), now)).toBe('today');
+    expect(recentUpiChange(hours(20), now)).toBe('yesterday');
+    expect(recentUpiChange(hours(47), now)).toBe('2 days ago');
+  });
+  it('says nothing after 48 hours, for no time, or a time in the future', () => {
+    expect(recentUpiChange(hours(49), now)).toBeUndefined();
+    expect(recentUpiChange(undefined, now)).toBeUndefined();
+    expect(recentUpiChange(now + 60_000, now)).toBeUndefined();
   });
 });

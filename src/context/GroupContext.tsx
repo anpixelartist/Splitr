@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { db, isFirebaseConfigured } from '../firebase/config';
 import {
   collection, query, where, onSnapshot, doc, getDoc, getDocs,
-  setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp, increment,
+  setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp, increment, Timestamp,
   type DocumentReference,
 } from 'firebase/firestore';
 import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus } from '../types';
@@ -164,12 +164,15 @@ interface GroupContextType {
   getMemberName: (id: string) => string;
   /** UPI IDs that members of the current group chose to share, by uid */
   payIds: Record<string, string>;
+  /** When each member's UPI ID last changed (ms, server time), for the "changed recently" warning */
+  payIdChangedAt: Record<string, number>;
 }
 
 const GroupContext = createContext<GroupContextType>({
   groups: [], currentGroup: null, currentGroupStatus: 'idle', setCurrentGroupId: () => {},
   expenses: [], settlementRecords: [], loading: true, isAdmin: false, isMember: false,
   payIds: {},
+  payIdChangedAt: {},
   createGroup: async () => '',
   joinGroup: async () => 'error',
   claimParticipant: async () => {},
@@ -195,7 +198,7 @@ export const useGroup = () => useContext(GroupContext);
 // ─── Provider ────────────────────────────────────────────────────────────────
 
 export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, userName, hasDefaultName, updateUserName, upiId } = useAuth();
+  const { user, userName, hasDefaultName, updateUserName, upiId, upiIdChangedAt } = useAuth();
   const { showToast } = useToast();
   const uid = user?.uid;
 
@@ -386,36 +389,45 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // ── Members' UPI IDs (Pay & split) ─────────────────────────────────────────
   const [payIds, setPayIds] = useState<Record<string, string>>({});
+  const [payIdChangedAt, setPayIdChangedAt] = useState<Record<string, number>>({});
   const [payIdsLoaded, setPayIdsLoaded] = useState(false);
   useEffect(() => {
     setPayIds({});
+    setPayIdChangedAt({});
     setPayIdsLoaded(false);
     if (!isFirebaseConfigured || !currentGroupId || !uid || !canListen) return;
     // With metadata changes: when the cached list and the server's are both
     // empty, this is the only way to hear that the server has answered
     return onSnapshot(payIdsCol(currentGroupId), { includeMetadataChanges: true }, snap => {
       const next: Record<string, string> = {};
+      const changed: Record<string, number> = {};
       for (const d of snap.docs) {
         const id = normaliseUpiId(String(d.data().upiId ?? ''));
-        if (id) next[d.id] = id;
+        if (!id) continue;
+        next[d.id] = id;
+        const at = d.data().changedAt;
+        if (at instanceof Timestamp) changed[d.id] = at.toMillis();
       }
       setPayIds(next);
+      setPayIdChangedAt(changed);
       if (!snap.metadata.fromCache) setPayIdsLoaded(true);
     }, () => { /* not readable yet: no Pay buttons */ });
   }, [currentGroupId, uid, canListen]);
 
   // Share my UPI ID (from my private profile) with the group I'm looking at,
-  // or take it back when I've removed it
+  // or take it back when I've removed it. The copy carries the profile's
+  // change time exactly: firestore.rules accept nothing else.
   const payIdSyncs = useRef(new Set<string>());
   useEffect(() => {
     if (!payIdsLoaded || !currentGroupId || !uid || upiId === null) return;
-    if ((payIds[uid] ?? '') === upiId) return;
-    const attempt = `${currentGroupId}:${upiId}`;
+    const changedMs = upiIdChangedAt?.toMillis();
+    if ((payIds[uid] ?? '') === upiId && payIdChangedAt[uid] === changedMs) return;
+    const attempt = `${currentGroupId}:${upiId}:${changedMs ?? ''}`;
     if (payIdSyncs.current.has(attempt)) return; // don't retry-loop on failure
     payIdSyncs.current.add(attempt);
     const ref = doc(payIdsCol(currentGroupId), uid);
-    (upiId ? setDoc(ref, { upiId }) : deleteDoc(ref)).catch(() => {});
-  }, [payIdsLoaded, payIds, currentGroupId, uid, upiId]);
+    (upiId ? setDoc(ref, { upiId, ...(upiIdChangedAt ? { changedAt: upiIdChangedAt } : {}) }) : deleteDoc(ref)).catch(() => {});
+  }, [payIdsLoaded, payIds, payIdChangedAt, currentGroupId, uid, upiId, upiIdChangedAt]);
 
   // ── Keep my display name current in every group I'm in ────────────────────
   // Each group caches member names; this fixes them up after a rename.
@@ -918,7 +930,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       addExpense, updateExpense, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
       promoteToAdmin, demoteAdmin, deleteGroup, leaveGroup,
       getUsersInGroup, getMemberName,
-      payIds,
+      payIds, payIdChangedAt,
     }}>
       {children}
     </GroupContext.Provider>

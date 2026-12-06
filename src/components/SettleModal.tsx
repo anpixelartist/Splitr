@@ -4,6 +4,7 @@ import type { SettlementTransaction } from '../types';
 import { shareSettlementImage } from '../lib/shareSettlement';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
 import { PaySheet } from './PaySheet';
+import { recentUpiChange } from '../lib/upi';
 
 interface Props {
   currency?: string;
@@ -15,6 +16,8 @@ interface Props {
   onClose: () => void;
   /** A member's UPI ID, when they shared one (Pay & split) */
   payIdOf?: (uid: string) => string | undefined;
+  /** When a member's UPI ID last changed (ms), for the "changed recently" warning */
+  payIdChangedAtOf?: (uid: string) => number | undefined;
   /** Members with an account, who could add a UPI ID (name-only people can't) */
   members?: string[];
 }
@@ -28,6 +31,7 @@ export const SettleModal: React.FC<Props> = ({
   onClose,
   currency = DEFAULT_CURRENCY,
   payIdOf,
+  payIdChangedAtOf,
   members = [],
 }) => {
   const digits = currencyDigits(currency);
@@ -150,6 +154,7 @@ export const SettleModal: React.FC<Props> = ({
           upiId={(sheet.mode === 'pay' ? payIdOf?.(sheet.t.to) : myUpiId) ?? ''}
           amount={sheet.t.amount}
           note={`Splitr ${groupName}`}
+          changedWhen={sheet.mode === 'pay' ? recentUpiChange(payIdChangedAtOf?.(sheet.t.to)) : undefined}
           onRecord={recordFromSheet}
           onBack={() => setSheet(null)}
         />

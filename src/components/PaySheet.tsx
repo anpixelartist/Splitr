@@ -17,6 +17,8 @@ interface Props {
   upiId: string;
   amount: number;
   note: string;
+  /** "today", "yesterday"…: the payee changed their UPI ID in the last 48 hours */
+  changedWhen?: string;
   onRecord: () => Promise<void>;
   onBack: () => void;
 }
@@ -33,7 +35,7 @@ const canShareImages = () => {
  * amount fill in there, and the payer checks the name and enters their PIN.
  * Splitr never sees the payment, so the payee's confirmation stays the proof.
  */
-export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, amount, note, onRecord, onBack }) => {
+export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, amount, note, changedWhen, onRecord, onBack }) => {
   const link = useMemo(() => upiPayLink({ upiId, name: payeeName, amount, note }), [upiId, payeeName, amount, note]);
   const modules = useMemo(() => (link ? qrModules(link) : null), [link]);
   const [busy, setBusy] = useState<'share' | 'save' | 'record' | null>(null);
@@ -168,6 +170,11 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
           </div>
         )}
 
+        {paying && changedWhen && (
+          <p role="alert" className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-sm text-amber-900 dark:text-amber-200 font-medium">
+            {payeeName} changed their UPI ID {changedWhen}. Check with them that it’s really theirs before paying.
+          </p>
+        )}
         {paying && (
           <p className="flex gap-2 text-xs text-gray-500">
             <ShieldCheck className="w-4 h-4 shrink-0 text-green-600" />

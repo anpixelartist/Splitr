@@ -59,7 +59,7 @@ export const GroupDetails: React.FC = () => {
     leaveGroup,
     claimParticipant,
     unlinkClaim,
-    payIds,
+    payIds, payIdChangedAt,
   } = useGroup();
 
   const { showToast } = useToast();
@@ -936,6 +936,7 @@ export const GroupDetails: React.FC = () => {
           currentUserId={user?.uid || ''}
           onRecord={async (selected) => { await recordSettlements(selected); }}
           payIdOf={uid => (currentGroup.members.includes(uid) ? payIds[uid] : undefined)}
+          payIdChangedAtOf={uid => payIdChangedAt[uid]}
           members={currentGroup.members}
           onClose={() => setIsSettleOpen(false)}
         />

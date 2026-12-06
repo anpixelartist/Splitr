@@ -217,10 +217,38 @@ service cloud.firestore {
           && d.photo.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$'));
     }
 
+    // Signed in with Google in the last 5 minutes (not a guest). Firebase
+    // records when you last signed in (auth_time, in seconds) in every token.
+    function freshGoogleSignIn() {
+      return request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.time < timestamp.value(request.auth.token.auth_time * 1000) + duration.value(5, 'm');
+    }
+
+    // Your UPI ID receives other people's money, so adding or changing it
+    // needs a fresh Google sign-in, and is stamped with the server's time
+    // (payers see "changed recently" for 48 hours). Removing it is always
+    // allowed: that can't send money anywhere. The time can't be changed or
+    // dropped on its own, so the warning can't be hidden.
+    function upiChangeOk(before, after) {
+      let upiChanged = after.get('upiId', null) != before.get('upiId', null);
+      let timeChanged = after.get('upiIdChangedAt', null) != before.get('upiIdChangedAt', null);
+      return (!upiChanged && !timeChanged)
+        || (!('upiId' in after) && !('upiIdChangedAt' in after))
+        || (upiChanged
+          && after.upiId is string
+          && after.upiId.matches('^[a-z0-9._-]{2,64}@[a-z][a-z0-9.-]{1,32}$')
+          && after.upiIdChangedAt == request.time
+          && freshGoogleSignIn());
+    }
+
     match /users/{userId} {
       allow read, delete: if signedIn() && request.auth.uid == userId;
-      allow create, update: if signedIn() && request.auth.uid == userId
-        && photoOk(request.resource.data);
+      allow create: if signedIn() && request.auth.uid == userId
+        && photoOk(request.resource.data)
+        && upiChangeOk({}, request.resource.data);
+      allow update: if signedIn() && request.auth.uid == userId
+        && photoOk(request.resource.data)
+        && upiChangeOk(resource.data, request.resource.data);
     }
 
     // ── Groups ──────────────────────────────────────────────────────────────
@@ -335,11 +363,15 @@ service cloud.firestore {
       // normaliseUpiId in src/lib/upi.ts.
       match /payIds/{memberId} {
         allow read: if isMemberOf(groupAt(gid));
+        // A copy of the UPI ID in my own profile, with the time it changed:
+        // nothing can be shared to a group that the profile didn't accept
         allow create, update: if isMemberOf(groupAt(gid))
           && request.auth.uid == memberId
-          && hasExactly(['upiId'])
+          && request.resource.data.keys().hasOnly(['upiId', 'changedAt'])
           && request.resource.data.upiId is string
-          && request.resource.data.upiId.matches('^[a-z0-9._-]{2,64}@[a-z][a-z0-9.-]{1,32}$');
+          && request.resource.data.upiId == get(/databases/$(database)/documents/users/$(memberId)).data.get('upiId', null)
+          && request.resource.data.get('changedAt', null)
+               == get(/databases/$(database)/documents/users/$(memberId)).data.get('upiIdChangedAt', null);
         allow delete: if signedIn() && (request.auth.uid == memberId || canPurge(groupAt(gid)));
       }
 

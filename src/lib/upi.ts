@@ -39,3 +39,19 @@ export function maskUpiId(upiId: string): string {
   const [name, bank] = id.split('@');
   return `${name.slice(0, 2)}•••@${bank}`;
 }
+
+/** How long payers are warned after someone changes their UPI ID */
+export const UPI_CHANGE_WARNING_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * "today", "yesterday" or "2 days ago" when the UPI ID changed within the
+ * warning window, else undefined (also for a time in the future).
+ */
+export function recentUpiChange(changedAt: number | undefined, now = Date.now()): string | undefined {
+  if (changedAt === undefined || !Number.isFinite(changedAt)) return undefined;
+  const age = now - changedAt;
+  if (age < 0 || age >= UPI_CHANGE_WARNING_MS) return undefined;
+  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0);
+  const days = Math.ceil((startOfToday.getTime() - changedAt) / (24 * 60 * 60 * 1000));
+  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+}
