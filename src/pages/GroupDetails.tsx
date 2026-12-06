@@ -359,7 +359,7 @@ export const GroupDetails: React.FC = () => {
     'Opening the group',
     { detail: !navigator.onLine ? "You're offline: this group isn't saved on this device yet." : undefined },
   );
-  useLoadingScreen(joining, `Joining ${currentGroup?.name ?? 'the group'}`);
+  useLoadingScreen(joining, `Joining ${currentGroup?.name ?? 'the group'}`, { celebrate: true });
 
   if (currentGroupStatus === 'not-found') {
     return (

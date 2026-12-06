@@ -5,11 +5,15 @@ import { SpinEngine } from '../lib/spinMotion';
 // In the middle, a coin of four slices that spins with the work: faster as
 // work moves faster, its slices flung apart by the spin, closing as it slows
 // (lib/spinMotion.ts). With progress, a ring fills around it. When the work
-// is done the coin snaps shut and turns into a green check before fading.
+// is done the coin snaps shut and turns into a green check before fading,
+// for real tasks (reading a receipt, joining a group). Opening the app or a
+// group is just a wait: the loader steps aside the moment it's ready.
 
-const SHOW_AFTER_MS = 180;  // quick waits never flash it
-const MIN_VISIBLE_MS = 650; // once shown, long enough to read, never a flicker
-const FINISH_MS = 560;      // the snap shut and the check
+const SHOW_AFTER_MS = 180;      // quick tasks never flash it
+const SHOW_AFTER_OPEN_MS = 400; // most opens are done before this: no loader at all
+const MIN_VISIBLE_MS = 650;     // a task's loader: long enough to read, never a flicker
+const MIN_VISIBLE_OPEN_MS = 120;
+const FINISH_MS = 560;          // the snap shut and the check
 const FADE_OUT_MS = 260;
 
 type Phase = 'hidden' | 'shown' | 'finishing' | 'leaving';
@@ -18,7 +22,7 @@ type Phase = 'hidden' | 'shown' | 'finishing' | 'leaving';
  * Shows after a short delay, stays a moment once shown, finishes, then fades.
  * `show` is the real state (e.g. "the receipt is being read").
  */
-function usePresence(show: boolean): Phase {
+function usePresence(show: boolean, celebrate: boolean): Phase {
   const [phase, setPhase] = useState<Phase>('hidden');
   const shownAt = useRef(0);
 
@@ -27,10 +31,10 @@ function usePresence(show: boolean): Phase {
     if (show) {
       // Wanted again while finishing or fading: come straight back
       if (phase === 'finishing' || phase === 'leaving') timer = setTimeout(setPhaseShown, 0);
-      else if (phase === 'hidden') timer = setTimeout(setPhaseShown, SHOW_AFTER_MS);
+      else if (phase === 'hidden') timer = setTimeout(setPhaseShown, celebrate ? SHOW_AFTER_MS : SHOW_AFTER_OPEN_MS);
     } else if (phase === 'shown') {
-      const wait = Math.max(0, MIN_VISIBLE_MS - (Date.now() - shownAt.current));
-      timer = setTimeout(() => setPhase('finishing'), wait);
+      const wait = Math.max(0, (celebrate ? MIN_VISIBLE_MS : MIN_VISIBLE_OPEN_MS) - (Date.now() - shownAt.current));
+      timer = setTimeout(() => setPhase(celebrate ? 'finishing' : 'leaving'), wait);
     } else if (phase === 'finishing') {
       // One step per timer: this effect re-runs on every phase change
       timer = setTimeout(() => setPhase('leaving'), FINISH_MS);
@@ -43,7 +47,7 @@ function usePresence(show: boolean): Phase {
       shownAt.current = Date.now();
       setPhase('shown');
     }
-  }, [show, phase]);
+  }, [show, phase, celebrate]);
 
   return phase;
 }
@@ -55,12 +59,15 @@ type Props = {
   detail?: string;
   /** 0..1 when the work reports how far along it is */
   progress?: number;
+  /** A task that finishes (a check mark), not just a wait to open something */
+  celebrate?: boolean;
 };
 
-const LoadingScreen: React.FC<Props> = ({ show, label, detail, progress }) => {
-  const phase = usePresence(show);
+const LoadingScreen: React.FC<Props> = ({ show, label, detail, progress, celebrate = false }) => {
+  const phase = usePresence(show, celebrate);
   if (phase === 'hidden') return null;
-  const done = phase === 'finishing' || phase === 'leaving';
+  // Only a task ends in "Done" and a check; a plain wait just fades
+  const done = celebrate && (phase === 'finishing' || phase === 'leaving');
 
   return (
     <div
@@ -152,7 +159,7 @@ export const SplitLoader: React.FC<{ progress?: number; done?: boolean; classNam
 // fade out even when the screen that asked has already been replaced (a group
 // that finished loading, a join that went through).
 
-type Request = { label: string; detail?: string; progress?: number };
+type Request = { label: string; detail?: string; progress?: number; celebrate?: boolean };
 const LoadingContext = createContext<(id: string, request: Request | null) => void>(() => {});
 
 export const LoadingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -168,12 +175,14 @@ export const LoadingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const latest = requests.length > 0 ? requests[requests.length - 1][1] : null;
-  if (latest && (latest.label !== shown.label || latest.detail !== shown.detail || latest.progress !== shown.progress)) setShown(latest);
+  if (latest && (latest.label !== shown.label || latest.detail !== shown.detail || latest.progress !== shown.progress || latest.celebrate !== shown.celebrate)) {
+    setShown(latest);
+  }
 
   return (
     <LoadingContext.Provider value={set}>
       {children}
-      <LoadingScreen show={!!latest} label={shown.label} detail={shown.detail} progress={shown.progress} />
+      <LoadingScreen show={!!latest} label={shown.label} detail={shown.detail} progress={shown.progress} celebrate={shown.celebrate} />
     </LoadingContext.Provider>
   );
 };
@@ -181,15 +190,19 @@ export const LoadingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 /**
  * Shows the full-screen loader while `active` (after a short delay, so quick
  * waits don't flash it). Pass `progress` (0..1) when the work reports it: the
- * coin then spins with the work and a ring fills.
+ * coin then spins with the work and a ring fills. Pass `celebrate` for a task
+ * that finishes (it ends with a check); without it the loader is a plain wait
+ * and gets out of the way as soon as it's over.
  */
 // eslint-disable-next-line react/only-export-components
-export function useLoadingScreen(active: boolean, label: string, options: { detail?: string; progress?: number } = {}) {
+export function useLoadingScreen(
+  active: boolean, label: string, options: { detail?: string; progress?: number; celebrate?: boolean } = {},
+) {
   const set = useContext(LoadingContext);
   const id = useId();
-  const { detail, progress } = options;
+  const { detail, progress, celebrate } = options;
   useEffect(() => {
-    set(id, active ? { label, detail, progress } : null);
-  }, [set, id, active, label, detail, progress]);
+    set(id, active ? { label, detail, progress, celebrate } : null);
+  }, [set, id, active, label, detail, progress, celebrate]);
   useEffect(() => () => set(id, null), [set, id]);
 }

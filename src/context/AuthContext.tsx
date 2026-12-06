@@ -96,6 +96,15 @@ const lsGetPhoto = (uid: string): string | null => {
 const lsSetPhoto = (uid: string, photo: string | null) => {
   try { if (photo) localStorage.setItem(lsPhotoKey(uid), photo); else localStorage.removeItem(lsPhotoKey(uid)); } catch { /* storage full / blocked */ }
 };
+// My name, so the app opens straight away next time instead of waiting for
+// the profile to come back from the server
+const lsNameKey = (uid: string) => `splitr_name_${uid}`;
+const lsGetName = (uid: string): string | null => {
+  try { return localStorage.getItem(lsNameKey(uid)); } catch { return null; }
+};
+const lsSetName = (uid: string, name: string) => {
+  try { localStorage.setItem(lsNameKey(uid), name); } catch { /* storage full / blocked */ }
+};
 const lsGetPref = () => { try { return localStorage.getItem(AUTH_PREF_KEY); } catch { return null; } };
 const lsSetPref = (v: string) => { try { localStorage.setItem(AUTH_PREF_KEY, v); } catch { /* ignore */ } };
 
@@ -167,7 +176,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const snap = await getDoc(doc(db, 'users', u.uid));
       if (snap.exists()) {
-        setUserName(snap.data().name || u.displayName || 'You');
+        const name = snap.data().name || u.displayName || 'You';
+        setUserName(name);
+        lsSetName(u.uid, name);
         setContacts(snap.data().contacts || lsGetContacts(u.uid));
         setUpiId(typeof snap.data().upiId === 'string' ? snap.data().upiId : '');
         setUpiIdChangedAt(snap.data().upiIdChangedAt instanceof Timestamp ? snap.data().upiIdChangedAt : null);
@@ -181,10 +192,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setDoc(doc(db, 'users', u.uid), { name: defaultName, contacts: lsGetContacts(u.uid) }, { merge: true })
           .catch(() => {});
         setUserName(defaultName);
+        lsSetName(u.uid, defaultName);
         setContacts(lsGetContacts(u.uid));
       }
     } catch {
-      setUserName(u.displayName || 'You');
+      // Offline with nothing cached: keep the name this device remembers
+      setUserName(lsGetName(u.uid) || u.displayName || 'You');
       setContacts(lsGetContacts(u.uid));
     }
   };
@@ -210,6 +223,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       || u.providerData.find(p => p.providerId === GoogleAuthProvider.PROVIDER_ID)?.displayName;
     if (googleName && isDefaultName(userNameRef.current)) {
       setUserName(googleName);
+      lsSetName(u.uid, googleName);
       setDoc(doc(db, 'users', u.uid), { name: googleName }, { merge: true }).catch(() => {});
     }
   };
@@ -261,6 +275,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(firebaseUser);
         if (!firebaseUser.isAnonymous) lsSetPref('google');
         else if (lsGetPref() !== 'google') lsSetPref('offline');
+        // Seen on this device before: open now with what it remembers, and
+        // bring the profile up to date in the background. The first time,
+        // wait for it (it decides whether to ask for a name).
+        const knownName = lsGetName(firebaseUser.uid);
+        if (knownName) {
+          setUserName(knownName);
+          setContacts(lsGetContacts(firebaseUser.uid));
+          setOwnPhoto(lsGetPhoto(firebaseUser.uid));
+          setLoading(false);
+          void loadProfile(firebaseUser);
+          return;
+        }
         await loadProfile(firebaseUser);
         setLoading(false);
         return;
@@ -370,6 +396,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('splitr_display_name', trimmed);
       return;
     }
+    lsSetName(user.uid, trimmed);
     setDoc(doc(db, 'users', user.uid), { name: trimmed }, { merge: true }).catch(() => {});
   };
 

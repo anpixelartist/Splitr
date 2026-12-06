@@ -79,6 +79,7 @@ export const SharePage: React.FC = () => {
   useLoadingScreen(status !== 'done' && !invalid, status === 'reading' ? 'Reading the receipt' : 'Opening the receipt', {
     detail: 'Read on this phone. Nothing is uploaded.',
     progress: status === 'reading' ? progress : undefined,
+    celebrate: true,
   });
 
   const parsed = result?.parsed;
