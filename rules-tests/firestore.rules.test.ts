@@ -1,13 +1,13 @@
 // Security-rules tests. They need the Firestore emulator (and Java):
 //   npm run test:rules
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails, assertSucceeds, initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, query,
+  arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, query,
   serverTimestamp, setDoc, updateDoc, where, writeBatch, type Firestore,
 } from 'firebase/firestore';
 
@@ -804,6 +804,18 @@ describe('remembered names and labels', () => {
     await assertFails(setDoc(placeDoc('alice'), { names: place.names }));                 // time is required
     await assertSucceeds(setDoc(placeDoc('alice'), { names: [], at: 5 }));
     await assertSucceeds(setDoc(placeDoc('alice'), { ...place, names: Array.from({ length: 8 }, (_, i) => ({ name: `n${i}` })) }));
+  });
+
+  it('merges pins from two devices instead of one list replacing the other', async () => {
+    const me = doc(as('alice'), 'users', 'alice');
+    // An older app's list, then one device pins B while another pins C and unpins A
+    await assertSucceeds(setDoc(me, { pinned: ['A'] }, { merge: true }));
+    await assertSucceeds(setDoc(me, { pins: { B: 1 } }, { merge: true }));
+    await assertSucceeds(setDoc(me, { pins: { C: 2 } }, { merge: true }));
+    await assertSucceeds(setDoc(me, { pins: { A: deleteField() }, pinned: arrayRemove('A') }, { merge: true }));
+    const data = (await getDoc(me)).data();
+    expect(data?.pins).toEqual({ B: 1, C: 2 });
+    expect(data?.pinned).toEqual([]);
   });
 
   it('lets a person make their place secret once, and never change it', async () => {
