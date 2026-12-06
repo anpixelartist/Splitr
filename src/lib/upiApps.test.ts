@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { openUpiAppLink, preferredUpiApp, rememberUpiApp, searchUpiApps, UPI_APPS } from './upiApps';
+import { openUpiAppLink, preferredUpiApp, rememberUpiApp, searchUpiApps, UPI_APPS, UPI_CHOOSER_LINK } from './upiApps';
 
 describe('UPI apps', () => {
   it('lists each app once', () => {
@@ -14,6 +14,10 @@ describe('UPI apps', () => {
     }
     expect(openUpiAppLink({ name: 'PhonePe', pkg: 'com.phonepe.app', scheme: 'phonepe' }))
       .toBe('intent://#Intent;scheme=phonepe;package=com.phonepe.app;end');
+  });
+
+  it('asks Android for its UPI apps with no payee or amount', () => {
+    expect(UPI_CHOOSER_LINK).toBe('upi://pay');
   });
 
   it('finds apps however the name is typed', () => {

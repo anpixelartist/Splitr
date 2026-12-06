@@ -67,6 +67,14 @@ export const UPI_APPS: readonly UpiApp[] = [
   { name: 'BHIM UCO', pkg: 'com.lcode.ucoupi', bank: true },
 ];
 
+/**
+ * Android's own list of the UPI apps installed on this phone: a payment link
+ * with no payee and no amount, so it can't become a payment (NPCI bars
+ * opening a person-to-person payment). Splitr never learns which apps are in
+ * the list or which one is picked.
+ */
+export const UPI_CHOOSER_LINK = 'upi://pay';
+
 /** How many to show before searching */
 export const POPULAR_COUNT = 8;
 

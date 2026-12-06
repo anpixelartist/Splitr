@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Check, Copy, Download, Loader2, Share2, ShieldCheck } from 'lucide-react';
 import { formatMoney } from '../lib/money';
 import { maskUpiId, upiPayLink } from '../lib/upi';
-import { isAndroid, openUpiAppLink, preferredUpiApp } from '../lib/upiApps';
+import { isAndroid, openUpiAppLink, preferredUpiApp, UPI_CHOOSER_LINK } from '../lib/upiApps';
 import { UpiAppPicker } from './UpiAppPicker';
 import { qrModules, qrPath, qrPng } from '../lib/qr';
 
@@ -92,31 +92,27 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
 
   const shareable = canShareImages();
   const android = isAndroid();
-  // Opens the app on its home screen: nothing filled in, so not a payment request.
-  // One button for the app picked before; the full list the first time or after "Change".
-  const appButtons = android && (choosingApp ? (
-    <UpiAppPicker onPicked={app => { setMyApp(app); setChoosingApp(false); }} onCancel={myApp ? () => setChoosingApp(false) : undefined} />
-  ) : myApp ? (
-    <div className="flex items-center gap-3">
+  // Android's own list of installed UPI apps (an empty payment link: no payee,
+  // no amount). Backup: Splitr's list, and the app picked from it last time.
+  const appButtons = android && (
+    <div className="space-y-2">
       <a
-        href={openUpiAppLink(myApp)}
-        className="flex-1 text-center py-3 rounded-2xl bg-gray-100 text-gray-900 font-semibold active:scale-[0.98]"
+        href={UPI_CHOOSER_LINK}
+        className="block w-full text-center py-3 rounded-2xl bg-gray-100 text-gray-900 font-semibold active:scale-[0.98]"
       >
-        Open {myApp.name}
+        Open UPI app
       </a>
-      <button type="button" onClick={() => setChoosingApp(true)} className="text-sm font-semibold text-blue-600 px-1">
-        Change
-      </button>
+      {choosingApp ? (
+        <UpiAppPicker onPicked={app => { setMyApp(app); setChoosingApp(false); }} onCancel={() => setChoosingApp(false)} />
+      ) : (
+        <p className="text-xs text-gray-500 text-center">
+          Your app not opening properly?{' '}
+          {myApp && <><a href={openUpiAppLink(myApp)} className="font-semibold text-blue-600">Open {myApp.name}</a>{' · '}</>}
+          <button type="button" onClick={() => setChoosingApp(true)} className="font-semibold text-blue-600">Pick from list</button>
+        </p>
+      )}
     </div>
-  ) : (
-    <button
-      type="button"
-      onClick={() => setChoosingApp(true)}
-      className="w-full py-3 rounded-2xl bg-gray-100 text-gray-900 font-semibold active:scale-[0.98]"
-    >
-      Choose your UPI app
-    </button>
-  ));
+  );
 
   return (
     <div className="bg-surface w-full max-w-md sheet rounded-t-3xl sm:rounded-3xl shadow-xl flex flex-col max-h-[90dvh] overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0">
@@ -152,7 +148,7 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
               {saved ? 'QR saved' : 'Save QR'}
             </button>
             <ol className="rounded-2xl border border-gray-200 px-4 py-3 space-y-1.5 text-sm text-gray-700 list-decimal list-inside marker:text-gray-400">
-              <li>Open {android && myApp && !choosingApp ? myApp.name : 'your UPI app'}{android ? ' below' : ' (GPay, PhonePe, Paytm…)'}</li>
+              <li>Open your UPI app{android ? ' below' : ' (GPay, PhonePe, Paytm…)'}</li>
               <li>Tap <strong>Scan</strong>, then the <strong>gallery</strong> icon</li>
               <li>Pick the Splitr QR: {payeeName}’s name and {money} fill in</li>
             </ol>
