@@ -381,6 +381,11 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
                   <p className="text-xs text-gray-400 px-1">Use Splitr on all your devices. Your groups come with you.</p>
                 </div>
               )}
+
+              <p className="text-xs text-gray-400 text-center pt-2 pb-1">
+                Questions or problems?{' '}
+                <a href="mailto:splitr.support1@gmail.com" className="underline hover:text-blue-600">splitr.support1@gmail.com</a>
+              </p>
             </>
           )}
 
