@@ -78,7 +78,7 @@ Receipts name the account holder ("RAMESH KUMAR"), not the place you know ("Chai
 | 2 | Web reader: adaptive threshold (Sauvola), sparse-text mode, reading at phone width, word positions to the parser; "Scan receipt" in Add Expense | iPhone, desktop, Android without the app |
 | 3 | Labels on every expense: `category` + how it was set, label row, live guess, rules and rules tests, connector `add_expense` label | Everyone |
 | 4 | Remembered names and labels per place, suggestions, Forget/Clear, rules tests | Everyone |
-| 5 | Android app reads shares with ML Kit and hands the result to the page, without it leaving the phone; falls back to the web reader | Android app users |
+| 5 | Android app reads shares with ML Kit and hands the result to the page (in the address fragment, never sent anywhere); falls back to the web reader. Done: see android/README.md | Android app users |
 | 6 | Hindi UPI apps (ML Kit's Devanagari model), more apps, large text, bank apps; then older-phone polish | Hindi and other-app users, budget phones |
 
 Success: 9 in 10 shared receipts open with the right amount and payee (vision §9), and on repeat visits 8 in 10 receipt expenses are saved with the recommended name and label untouched.

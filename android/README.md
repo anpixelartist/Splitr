@@ -20,6 +20,46 @@ most UPI apps show an error when opened without a payment. The app's pay screen
 4. The person taps Scan, picks the QR from the gallery, checks the name and
    enters their PIN.
 
+## Sharing a receipt to the app
+
+The app is also a share target for images (`ShareReceiptActivity`). Share a
+payment receipt from a UPI app, choose Splitr, and:
+
+1. The image is read here with ML Kit (the bundled Latin model: no download,
+   works offline, nothing leaves the phone). It takes about a second.
+2. The result, trimmed to what the site's parser uses (every line and word with
+   its box; the characters of words with a digit), is put in the address's
+   **fragment**: `https://<host>/share?source=android-app&from=app#r=<base64url JSON>`
+   (`ReceiptHandoff.kt`). Browsers never send a fragment to a server. It is
+   3-8 KB, and capped at 150,000 characters.
+3. The site (`src/lib/receipts/appHandoff.ts`) treats it as untrusted: size and
+   shape checked, wiped from the address bar and history at once, kept only in
+   memory. It runs the same parser as for a web share and shows the same review
+   card. The image is not needed.
+
+If anything fails (not an image, over 10 MB, nothing read, ML Kit missing), the
+share goes to the site's own share target instead (`METADATA_SHARE_TARGET` in
+the manifest, androidbrowserhelper's share delegation), and the page reads the
+image with Tesseract.js, as before. An older app without this screen never
+shows up in the share sheet, so nothing changes for it. Deploy the site first:
+an app that opens `/share?from=app` on an older site finds no such page.
+
+Testing: debug builds install as `money.splitr.app.debug` next to the real app,
+and log the opened address (receipt contents included) to logcat under
+`SplitrHandoff`. Start a share with
+`adb shell am start -n money.splitr.app.debug/money.splitr.app.ShareReceiptActivity -a android.intent.action.SEND -t image/png -d <content uri> --eu android.intent.extra.STREAM <content uri> --grant-read-uri-permission`.
+
+### Size
+
+ML Kit's native reader is 7-12 MB per CPU type, so the app ships for
+`arm64-v8a` and `armeabi-v7a` only (no x86 emulators). Release APK: 1.2 MB
+before, 21.2 MB for both CPU types after; Play's app bundle delivers only the
+phone's own (about 12 MB for arm64). Hindi: ML Kit's Devanagari model would add
+about 0.6 MB bundled (21.9 MB), against about 0.0 MB unbundled; not added until
+the parser reads Hindi labels (docs/upi-capture/ocr-plan.md step 6). If added,
+bundle it: the unbundled model is downloaded by Play services and isn't there on
+a first offline run.
+
 The site knows it's inside the app from `?source=android-app` on the start
 address (`src/lib/platform.ts`).
 
@@ -63,7 +103,7 @@ Release build for Play: `./gradlew bundleRelease` → `app/build/outputs/bundle/
 ## Play Store notes
 
 - Package: `money.splitr.app` (permanent).
-- Permissions: none. Saving to Photos needs none on Android 10+ (minSdk 29).
+- Permissions: none (the shared image is read through the grant the sharing app gives). Saving to Photos needs none on Android 10+ (minSdk 29).
 - `<queries>` asks only for apps that open `upi://` links, not every installed app.
 - Data safety: the app itself collects nothing; the website's own data
   handling applies (sign-in, groups and expenses in Firebase).
