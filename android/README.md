@@ -67,9 +67,6 @@ Play services to fetch the reader when the app is installed from Play; installs
 from elsewhere, or a first share offline, fall back to the site's reader once
 while the app requests it.
 
-Hindi: ML Kit's Devanagari reader is not added until the parser reads Hindi
-labels (docs/upi-capture/ocr-plan.md step 6). It is also available through Play
-services, at no size cost.
 
 The site knows it's inside the app from `?source=android-app` on the start
 address (`src/lib/platform.ts`).
