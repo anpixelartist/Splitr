@@ -73,3 +73,15 @@ export const openUpiAppLink = (app: (typeof UPI_APPS)[number]) =>
 
 /** intent:// links only work in Chrome-based browsers on Android */
 export const isAndroid = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+
+const APP_KEY = 'splitr_upi_app';
+type UpiApp = (typeof UPI_APPS)[number];
+
+/** The UPI app this person opened last from Splitr, so the pay sheet shows just that one */
+export function preferredUpiApp(store: Storage | null = typeof localStorage === 'undefined' ? null : localStorage): UpiApp | undefined {
+  try { return UPI_APPS.find(a => a.pkg === store?.getItem(APP_KEY)); } catch { return undefined; }
+}
+
+export function rememberUpiApp(app: UpiApp, store: Storage | null = typeof localStorage === 'undefined' ? null : localStorage): void {
+  try { store?.setItem(APP_KEY, app.pkg); } catch { /* storage blocked: they'll pick again */ }
+}
