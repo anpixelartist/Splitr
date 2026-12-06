@@ -16,9 +16,12 @@ export function newReceiptKey(): string {
 
 const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 
-/** What is saved on the expense: HMAC-SHA256 of the reference with the group's key, hex */
-export async function receiptRefHash(key: string, ref: string): Promise<string> {
+/** HMAC-SHA256 of a message with a base64 key, as hex */
+export async function hmacHex(key: string, message: string): Promise<string> {
   const raw = Uint8Array.from(atob(key), c => c.charCodeAt(0));
   const hmacKey = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return hex(await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(`upi:${ref}`)));
+  return hex(await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(message)));
 }
+
+/** What is saved on the expense: HMAC-SHA256 of the reference with the group's key, hex */
+export const receiptRefHash = (key: string, ref: string): Promise<string> => hmacHex(key, `upi:${ref}`);

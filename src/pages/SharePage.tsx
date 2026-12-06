@@ -53,7 +53,16 @@ async function load(id: string): Promise<Loaded> {
   // The reference stays in memory: it's hashed with the chosen group's key
   // (lib/receipts/key.ts), and only that hash is ever saved
   // A failed, pending or incoming payment is not this receipt's expense: no reference to keep
-  const receipt: SharedReceipt | undefined = parsed.ref && !parsed.notPaid ? { app: parsed.app ?? 'other', ref: parsed.ref } : undefined;
+  // The payee and UPI ID travel the same way, in memory only: they are never saved, only used to
+  // recommend a name and label, and then only as a keyed hash (lib/places.ts)
+  const receipt: SharedReceipt | undefined = !parsed.notPaid && (parsed.ref || parsed.payee || parsed.upiId)
+    ? {
+      app: parsed.app ?? 'other',
+      ...(parsed.ref ? { ref: parsed.ref } : {}),
+      ...(parsed.payee ? { payee: parsed.payee } : {}),
+      ...(parsed.upiId ? { upiId: parsed.upiId } : {}),
+    }
+    : undefined;
   return { parsed, receipt, rejected: meta.rejected };
 }
 

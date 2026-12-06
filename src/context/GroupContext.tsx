@@ -154,7 +154,7 @@ interface GroupContextType {
   /** This group's key for hashing shared receipts (lib/receipts/key.ts); undefined offline or local-only */
   receiptKey: () => Promise<string | undefined>;
   /** The person who added it, or an admin. Keeps its date and position. */
-  updateExpense: (id: string, changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits'>) => Promise<void>;
+  updateExpense: (id: string, changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits'> & Partial<Pick<Expense, 'split' | 'category' | 'categorySource'>>) => Promise<void>;
   /** Hides it now and deletes it after DELETE_UNDO_MS unless undone. */
   deleteExpense: (id: string) => Promise<void>;
   undoDeleteExpense: (id: string) => void;
@@ -795,7 +795,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateExpense = async (
     id: string,
-    changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits' | 'split'>,
+    changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits' | 'split' | 'category' | 'categorySource'>,
   ) => {
     if (!currentGroupId || !uid) return;
     const gid = currentGroupId;

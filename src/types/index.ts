@@ -54,7 +54,25 @@ export type Expense = {
   editedAt?: number;    // ms, server time
   split?: SplitConfig;  // how it was split, so editing reopens it the same way (absent on older expenses)
   source?: ExpenseSource; // added from a shared UPI receipt
+  category?: ExpenseCategory;          // its label (absent on older expenses: guessed from the description)
+  categorySource?: CategorySource;     // how the label was set
+  placeKey?: string;                   // receipt expenses: HMAC of the place with its adder's own secret (lib/places.ts)
 };
+
+/** The labels an expense can have, in the order they are offered */
+export const EXPENSE_CATEGORIES = [
+  'food', 'drinks', 'coffee', 'groceries', 'transport', 'fuel', 'flight', 'train',
+  'stay', 'rent', 'bills', 'shopping', 'fun', 'health', 'gift', 'other',
+] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+/**
+ * How a label was set: 'picked' (the person tapped it), 'suggested' (they kept
+ * what their own place or name memory recommended), 'guessed' (they left the
+ * keyword guess or Other). Only the first two are trustworthy training labels.
+ */
+export const CATEGORY_SOURCES = ['picked', 'suggested', 'guessed'] as const;
+export type CategorySource = (typeof CATEGORY_SOURCES)[number];
 
 /** Apps a shared UPI receipt can come from ('other': not recognised) */
 export const RECEIPT_APPS = ['phonepe', 'bhim', 'supermoney', 'paytm', 'gpay', 'other'] as const;

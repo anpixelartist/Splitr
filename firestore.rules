@@ -7,6 +7,8 @@ rules_version = '2';
 //   groups/{gid}                         members[], admins[], memberNames{}, participants[], activity{}
 //   groups/{gid}/expenses/{id}
 //   groups/{gid}/settlements/{id}
+//   users/{uid}/places/{placeKey}        own remembered names and labels per place
+//   users/{uid}/private/{keys,names}     own place secret, own last typed names
 //
 // Model: the group code is the invite. Any signed-in user can look up a group
 // by its exact code and add themselves; everything inside a group (expenses,
@@ -217,7 +219,24 @@ service cloud.firestore {
         && d.splits.size() > 0
         && d.splits.size() <= 100
         && validSplitConfig(d)
-        && validSource(d);
+        && validSource(d)
+        && validCategory(d)
+        && validPlaceKey(d);
+    }
+
+    // Optional (older clients and expenses have none): its label, and how it
+    // was set: picked by the person, a suggestion they kept, or a guess.
+    // Same lists: EXPENSE_CATEGORIES and CATEGORY_SOURCES in src/types.
+    function validCategory(d) {
+      return (!('category' in d) || validCategoryValue(d.category))
+        && (!('categorySource' in d) || d.categorySource in ['picked', 'suggested', 'guessed']);
+    }
+
+    // Optional: receipt expenses carry the place's key, an HMAC made with the
+    // adder's own secret (users/{uid}/private/keys). It means nothing to
+    // anyone else in the group.
+    function validPlaceKey(d) {
+      return !('placeKey' in d) || (d.placeKey is string && d.placeKey.matches('^[0-9a-f]{64}$'));
     }
 
     // Optional: the expense came from a shared UPI receipt. Only the app and a
@@ -307,6 +326,45 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == userId
         && photoOk(request.resource.data)
         && upiChangeOk(resource.data, request.resource.data);
+    }
+
+    // ── Remembered names and labels (only the person themselves) ───────────
+    // places/{placeKey}: names used at one place, keyed by an HMAC with the
+    // secret in private/keys. private/names: the last typed names. The secret
+    // is made once and never changed. Sizes are capped here; the app also
+    // caps them.
+    match /users/{userId}/places/{placeKey} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn() && request.auth.uid == userId
+        && placeKey.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['names', 'label', 'at'])
+        && request.resource.data.keys().hasAll(['names', 'at'])
+        && request.resource.data.names is list
+        && request.resource.data.names.size() <= 8
+        && request.resource.data.at is number
+        && validCategoryValue(request.resource.data.get('label', 'other'));
+    }
+    match /users/{userId}/private/{doc} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn() && request.auth.uid == userId
+        && ((doc == 'keys'
+             && request.resource.data.keys().hasOnly(['key'])
+             && request.resource.data.key is string
+             && request.resource.data.key.matches('^[A-Za-z0-9+/]{43}=$'))
+          || (doc == 'names' && validTypedNames()));
+      allow update: if signedIn() && request.auth.uid == userId && doc == 'names' && validTypedNames();
+      allow delete: if signedIn() && request.auth.uid == userId && doc == 'names';
+    }
+
+    function validCategoryValue(c) {
+      return c in ['food', 'drinks', 'coffee', 'groceries', 'transport', 'fuel', 'flight', 'train',
+                   'stay', 'rent', 'bills', 'shopping', 'fun', 'health', 'gift', 'other'];
+    }
+
+    function validTypedNames() {
+      return request.resource.data.keys().hasOnly(['entries'])
+        && request.resource.data.entries is list
+        && request.resource.data.entries.size() <= 50;
     }
 
     // ── Groups ──────────────────────────────────────────────────────────────
@@ -405,7 +463,7 @@ service cloud.firestore {
         allow read: if isMemberOf(groupAt(gid));
 
         allow create: if isMemberOf(groupAt(gid))
-          && request.resource.data.keys().hasOnly(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'createdBy', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'category', 'categorySource', 'placeKey', 'createdBy', 'createdAt'])
           && request.resource.data.keys().hasAll(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'createdBy', 'createdAt'])
           && request.resource.data.id == expenseId
           && request.resource.data.groupId == gid
@@ -419,9 +477,9 @@ service cloud.firestore {
         allow update: if isMemberOf(groupAt(gid))
           && (isMeOrMovedMe(groupAt(gid), resource.data.get('createdBy', '')) || isAdminOf(groupAt(gid)))
           && request.resource.data.keys().hasOnly(
-               ['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'createdBy', 'createdAt', 'editedBy', 'editedAt'])
+               ['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'category', 'categorySource', 'placeKey', 'createdBy', 'createdAt', 'editedBy', 'editedAt'])
           // Where it came from is set once, when it's added
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'groupId', 'createdBy', 'createdAt', 'source'])
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'groupId', 'createdBy', 'createdAt', 'source', 'placeKey'])
           && request.resource.data.editedBy == request.auth.uid
           && request.resource.data.editedAt == request.time
           && validExpense(request.resource.data)

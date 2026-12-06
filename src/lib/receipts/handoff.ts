@@ -4,7 +4,15 @@
 
 import type { RECEIPT_APPS } from '../../types';
 
-export type SharedReceipt = { app: (typeof RECEIPT_APPS)[number]; ref: string };
+export type SharedReceipt = {
+  app: (typeof RECEIPT_APPS)[number];
+  /** The 12-digit UPI reference (for the duplicate check). Absent when the receipt had none. */
+  ref?: string;
+  /** Who was paid, as the receipt shows it. In memory only: for the name and label suggestions. */
+  payee?: string;
+  /** The payee's UPI ID as shown, masked ones as "*4821@ybl". In memory only: it is only ever saved as a keyed hash (lib/places.ts). */
+  upiId?: string;
+};
 
 let pending: { token: string; receipt: SharedReceipt } | null = null;
 
