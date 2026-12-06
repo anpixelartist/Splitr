@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, Plus, HardDrive, AlertTriangle, X, Search, Pin, PinOff, CheckCheck, ChevronRight, UserPlus } from 'lucide-react';
+import { Plus, HardDrive, AlertTriangle, X, Search, Pin, PinOff, CheckCheck, ChevronRight, UserPlus } from 'lucide-react';
 import { AppMark } from '../components/AppMark';
 import { useAuth } from '../context/AuthContext';
 import { useGroup } from '../context/GroupContext';
@@ -11,6 +11,9 @@ import { ProfileModal } from '../components/ProfileModal';
 import { JoinCodeInput } from '../components/JoinCodeInput';
 import { GroupRow, GroupAvatar } from '../components/GroupRow';
 import { Sheet } from '../components/Sheet';
+import { HomeGlance } from '../components/HomeGlance';
+import { HomeEmpty } from '../components/HomeEmpty';
+import { glance as glanceOf, greeting, firstName, loadPositions, POSITIONS_CHANGED, type PositionMap } from '../lib/position';
 import { groupPeople, memberCount } from '../lib/claims';
 import { arrangeGroups, matchesSearch, unreadCount, activityLine, formatWhen } from '../lib/activity';
 import { loadGroupUse, groupUseScores } from '../lib/groupUse';
@@ -65,6 +68,17 @@ export const Home: React.FC = () => {
   const scores = useMemo(() => (uid ? groupUseScores(loadGroupUse(uid), now) : {}), [uid, now]);
   const arranged = useMemo(() => arrangeGroups(groups, pinned, scores), [groups, pinned, scores]);
   const pinnedIds = useMemo(() => new Set(arranged.pinned.map(g => g.id)), [arranged]);
+
+  // What each group last showed me (lib/position.ts): read from this device, no Firestore reads
+  const [positions, setPositions] = useState<PositionMap>(() => (uid ? loadPositions(uid) : {}));
+  useEffect(() => {
+    const refresh = () => setPositions(uid ? loadPositions(uid) : {});
+    refresh();
+    window.addEventListener(POSITIONS_CHANGED, refresh);
+    return () => window.removeEventListener(POSITIONS_CHANGED, refresh);
+  }, [uid]);
+  const glance = useMemo(() => glanceOf(groups, positions), [groups, positions]);
+  const hello = firstName(userName);
 
   const searching = query.trim().length > 0;
   const results = useMemo(
@@ -204,6 +218,16 @@ export const Home: React.FC = () => {
         </p>
       )}
 
+      {/* ── Greeting and at-a-glance ── */}
+      {groups.length > 0 && !searching && (
+        <div className="mt-1">
+          <p className="px-1 pb-2.5 text-[0.9375rem] font-medium text-gray-500 truncate">
+            {greeting(new Date(now).getHours())}{hello ? `, ${hello}` : ''}
+          </p>
+          <HomeGlance glance={glance} groupCount={groups.length} onOpenGroup={id => navigate(`/group/${id}`)} />
+        </div>
+      )}
+
       {/* ── Groups ── */}
       {loading && groups.length === 0 ? (
         <ul className="mt-3 bg-surface rounded-[1.375rem] overflow-hidden" aria-label="Loading groups">
@@ -218,30 +242,7 @@ export const Home: React.FC = () => {
           ))}
         </ul>
       ) : showEmpty ? (
-        <div className="mt-10 text-center px-6">
-          <div className="w-16 h-16 rounded-[1.25rem] bg-surface flex items-center justify-center mx-auto mb-4 shadow-sm">
-            <Users className="w-8 h-8 text-blue-600" aria-hidden="true" />
-          </div>
-          <p className="text-xl font-bold tracking-tight text-gray-900">No groups yet</p>
-          <p className="text-[0.9375rem] text-gray-500 mt-1.5 max-w-xs mx-auto">
-            Make one for a trip, a flat or a dinner, or join a friend's with their code.
-          </p>
-          <div className="mt-6 flex flex-col gap-2.5 max-w-xs mx-auto">
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="w-full bg-blue-600 text-white py-3 rounded-full font-semibold hover:bg-blue-700 transition-transform active:scale-[0.98] flex items-center justify-center gap-2"
-            >
-              <Plus className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
-              New group
-            </button>
-            <button
-              onClick={() => setShowAddSheet(true)}
-              className="w-full py-3 rounded-full font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 hover:bg-blue-100 transition-colors"
-            >
-              Join with a code
-            </button>
-          </div>
-        </div>
+        <HomeEmpty onCreate={() => setShowCreateModal(true)} onJoin={() => setShowAddSheet(true)} />
       ) : searching ? (
         <section aria-live="polite" className="mt-3">
           {results.length > 0 ? list(results) : (
