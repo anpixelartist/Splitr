@@ -26,7 +26,7 @@ Shares carry no useful metadata (no EXIF, no PNG text). Google Pay's file name h
 
 iPhone web apps can't receive shares (Safari has no share target), and a native iPhone app needs Apple's yearly fee, so iPhone users scan a screenshot instead.
 
-Receipts vary too: PhonePe, Google Pay, Paytm, BHIM, super.money, then Amazon Pay, CRED, bank apps; light and dark; large-text settings; cropped and long screenshots; apps set to Hindi; failed, pending and received payments.
+Receipts vary too: PhonePe, Google Pay, Paytm, BHIM, super.money, then Amazon Pay, CRED, bank apps; light and dark; large-text settings; cropped and long screenshots; failed, pending and received payments.
 
 ## 3. Rules that don't change
 
@@ -56,7 +56,7 @@ Receipts vary too: PhonePe, Google Pay, Paytm, BHIM, super.money, then Amazon Pa
 
 `scripts/ocr-bench/` scores both readers on real receipts kept outside git (they hold UTRs and UPI IDs). Each change must give **0 wrong amounts**, at least 90% of amounts filled with ML Kit and 75% on the web, and no app worse than before. Repo tests use made-up layouts only.
 
-Grow the set to 60+: Paytm, Amazon Pay, CRED, a bank app, a UPI app in Hindi, failed, pending and received payments, large text, cropped screenshots.
+Grow the set to 60+: Paytm, Amazon Pay, CRED, a bank app, failed, pending and received payments, large text, cropped screenshots.
 
 ## 6. Labels and remembered names
 
@@ -78,8 +78,8 @@ Receipts name the account holder ("RAMESH KUMAR"), not the place you know ("Chai
 | 2 | Web reader: adaptive threshold (Sauvola), sparse-text mode, reading at phone width, word positions to the parser; "Scan receipt" in Add Expense | iPhone, desktop, Android without the app |
 | 3 | Labels on every expense: `category` + how it was set, label row, live guess, rules and rules tests, connector `add_expense` label | Everyone |
 | 4 | Remembered names and labels per place, suggestions, Forget/Clear, rules tests | Everyone |
-| 5 | Android app reads shares with ML Kit and hands the result to the page, without it leaving the phone; falls back to the web reader | Android app users |
-| 6 | Hindi UPI apps (ML Kit's Devanagari model), more apps, large text, bank apps; then older-phone polish | Hindi and other-app users, budget phones |
+| 5 | Android app reads shares with ML Kit and hands the result to the page (in the address fragment, never sent anywhere); falls back to the web reader. Done: see android/README.md | Android app users |
+| 6 | More apps (Paytm, Amazon Pay, CRED, bank apps), large text; older-phone polish | Other-app users, budget phones |
 
 Success: 9 in 10 shared receipts open with the right amount and payee (vision §9), and on repeat visits 8 in 10 receipt expenses are saved with the recommended name and label untouched.
 

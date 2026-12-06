@@ -4,9 +4,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ReceiptText } from 'lucide-react';
 import { GroupPickList } from '../components/GroupPickList';
 import { clearShares, isShareId, readShare, type ShareMeta } from '../lib/shareInbox';
-import { type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
+import { parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
 import { handOffReceipt } from '../lib/receipts/handoff';
-import { readAndParse, type ReadResult } from '../lib/receipts/read';
+import { readAndParse, toReceipt, type ReadResult } from '../lib/receipts/read';
+import { clearAppFragment, decodeAppReceipt, takeAppFragment } from '../lib/receipts/appHandoff';
 import { byRecent, defaultGroupFor, prefillParams } from '../lib/prefill';
 import { useGroup } from '../context/GroupContext';
 import { DEFAULT_CURRENCY, formatDate, formatMoney } from '../lib/money';
@@ -36,6 +37,15 @@ const listeners = new Map<string, (p: Progress) => void>();
 const latest = new Map<string, Progress>();
 const notify = (id: string, p: Progress) => { latest.set(id, p); listeners.get(id)?.(p); };
 
+// The Android app read the receipt with ML Kit and put the result in the
+// address's fragment (never sent to a server). No image is needed.
+function loadFromApp(fragment: string | undefined): Loaded {
+  const shared = fragment ? decodeAppReceipt(fragment) : undefined;
+  if (!shared) return null;
+  const parsed = parseReceipt({ text: shared.text, fileName: shared.fileName, sharedAt: shared.sharedAt, ocr: shared.ocr });
+  return { parsed, receipt: toReceipt(parsed) };
+}
+
 async function load(id: string): Promise<Loaded> {
   const share = await readShare(id);
   // The receipt is now only in memory: delete it from the phone's storage right away
@@ -53,12 +63,23 @@ async function load(id: string): Promise<Loaded> {
   return { ...read, rejected: meta.rejected };
 }
 
-/** /share?id=…: a receipt shared from a UPI app, read on this phone, then sent to a group's Add Expense */
+/**
+ * /share?id=…: a receipt shared from a UPI app, read on this phone, then sent to a group's Add Expense.
+ * /share?from=app#r=…: the same, already read by the Android app.
+ */
 export const SharePage: React.FC = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const id = params.get('id');
-  const invalid = params.get('error') === '1' || !isShareId(id);
+  const fromApp = params.get('from') === 'app';
+  // A second share can arrive as only a new fragment, with no page load
+  const [handoff, setHandoff] = useState(0);
+  useEffect(() => {
+    const again = () => setHandoff(n => n + 1);
+    window.addEventListener('hashchange', again);
+    return () => window.removeEventListener('hashchange', again);
+  }, []);
+  const invalid = params.get('error') === '1' || (!fromApp && !isShareId(id));
   const [status, setStatus] = useState<'loading' | 'reading' | 'done'>('loading');
   const [progress, setProgress] = useState<number | undefined>(undefined);
   const [result, setResult] = useState<Loaded>(null);
@@ -68,16 +89,19 @@ export const SharePage: React.FC = () => {
   const suggested = useMemo(() => defaultGroupFor(byRecent(groups), DEFAULT_CURRENCY), [groups]);
 
   useEffect(() => {
-    if (invalid || !id) return;
+    if (invalid) return;
+    // The app's hand-off is read (and wiped from the address) once, whatever re-renders
+    const fragment = fromApp ? takeAppFragment() : undefined;
+    const key = fromApp ? `app:${handoff}:${fragment ?? ''}` : id!;
     let live = true;
     const show = (p: Progress) => { if (live) { setStatus(p.status); setProgress(p.progress); } };
-    listeners.set(id, show);
-    const seen = latest.get(id);
+    listeners.set(key, show);
+    const seen = latest.get(key);
     if (seen) show(seen);
-    if (!loads.has(id)) loads.set(id, load(id));
-    loads.get(id)!.then(r => { if (live) { setResult(r); setStatus('done'); } }, () => { if (live) setStatus('done'); });
-    return () => { live = false; if (listeners.get(id) === show) listeners.delete(id); };
-  }, [id, invalid]);
+    if (!loads.has(key)) loads.set(key, fromApp ? Promise.resolve(loadFromApp(fragment)) : load(id!));
+    loads.get(key)!.then(r => { if (live) { setResult(r); setStatus('done'); } }, () => { if (live) setStatus('done'); });
+    return () => { live = false; if (listeners.get(key) === show) listeners.delete(key); };
+  }, [id, invalid, fromApp, handoff]);
 
   // The app's full-screen loader; while reading, the coin turns with the work
   useLoadingScreen(status !== 'done' && !invalid, status === 'reading' ? 'Reading the receipt' : 'Opening the receipt', {
@@ -88,6 +112,7 @@ export const SharePage: React.FC = () => {
 
   const parsed = result?.parsed;
   const pick = (group: Group) => {
+    clearAppFragment();
     // A rupee amount only fills in a rupee group: ₹500 must never become £500
     const inr = (group.currency ?? DEFAULT_CURRENCY) === 'INR';
     const q = prefillParams({ amount: inr ? parsed?.amount : undefined, description: parsed?.payee });
@@ -98,7 +123,7 @@ export const SharePage: React.FC = () => {
     <div className="max-w-md md:max-w-2xl mx-auto p-4 space-y-6">
       <header className="flex items-center gap-3 py-4">
         <button
-          onClick={() => navigate('/', { replace: true })}
+          onClick={() => { clearAppFragment(); navigate('/', { replace: true }); }}
           className="p-2 -ml-2 rounded-full hover:bg-gray-100 transition-colors"
           aria-label="Cancel"
         >

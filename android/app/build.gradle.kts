@@ -58,6 +58,8 @@ android {
         // Signed with the release key too when there is one, so the site's
         // assetlinks.json matches and the app opens full screen while testing
         debug {
+            // Installs next to the real app instead of replacing it
+            applicationIdSuffix = ".debug"
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
@@ -73,4 +75,8 @@ dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.8.0")
     // Draws the payment QR
     implementation("com.google.zxing:core:3.5.4")
+    // Reads shared receipts on the phone. The reader comes from Google Play services,
+    // shared with other apps, so the app stays small (bundling it adds about 20 MB).
+    // Until Play services has it (first run offline), shares go to the site's reader.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 }

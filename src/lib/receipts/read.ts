@@ -37,16 +37,21 @@ export async function readAndParse(
       stopped = 'failed';
     }
   }
-  // A failed, pending or incoming payment is not this receipt's expense: nothing to keep.
-  // The payee and UPI ID travel in memory only, for the name and label suggestions;
-  // they are only ever saved as a keyed hash (lib/places.ts)
-  const receipt: SharedReceipt | undefined = !parsed.notPaid && (parsed.ref || parsed.payee || parsed.upiId)
-    ? {
-      app: parsed.app ?? 'other',
-      ...(parsed.ref ? { ref: parsed.ref } : {}),
-      ...(parsed.payee ? { payee: parsed.payee } : {}),
-      ...(parsed.upiId ? { upiId: parsed.upiId } : {}),
-    }
-    : undefined;
-  return { parsed, receipt, stopped };
+  return { parsed, receipt: toReceipt(parsed), stopped };
+}
+
+/**
+ * What waits in memory for Add Expense. The reference is hashed with the
+ * chosen group's key (key.ts); the payee and UPI ID are for the name and label
+ * suggestions and are only ever saved as a keyed hash (lib/places.ts).
+ * A failed, pending or incoming payment is not this receipt's expense: nothing to keep.
+ */
+export function toReceipt(parsed: ParsedReceipt): SharedReceipt | undefined {
+  if (parsed.notPaid || !(parsed.ref || parsed.payee || parsed.upiId)) return undefined;
+  return {
+    app: parsed.app ?? 'other',
+    ...(parsed.ref ? { ref: parsed.ref } : {}),
+    ...(parsed.payee ? { payee: parsed.payee } : {}),
+    ...(parsed.upiId ? { upiId: parsed.upiId } : {}),
+  };
 }
