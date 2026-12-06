@@ -24,9 +24,10 @@ export function qrPath(modules: boolean[][]): string {
 /** A QR code as a PNG, with a white border and a caption, for sharing to a UPI app or saving */
 export async function qrPng(modules: boolean[][], caption: string): Promise<Blob> {
   const n = modules.length;
-  const scale = 12, quiet = 4;
+  // Small on purpose: saved images stay a few KB, and still scan from the gallery
+  const scale = 8, quiet = 4;
   const side = (n + quiet * 2) * scale;
-  const captionHeight = 72;
+  const captionHeight = 48;
   const canvas = document.createElement('canvas');
   canvas.width = side;
   canvas.height = side + captionHeight;
@@ -38,8 +39,8 @@ export async function qrPng(modules: boolean[][], caption: string): Promise<Blob
   modules.forEach((row, r) => row.forEach((dark, c) => {
     if (dark) g.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
   }));
-  g.font = '600 28px system-ui, sans-serif';
+  g.font = '600 20px system-ui, sans-serif';
   g.textAlign = 'center';
-  g.fillText(caption.slice(0, 40), side / 2, side + 36, side - 40);
+  g.fillText(caption.slice(0, 40), side / 2, side + 26, side - 24);
   return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('No image'))), 'image/png'));
 }

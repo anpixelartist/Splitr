@@ -55,3 +55,4 @@ export function recentUpiChange(changedAt: number | undefined, now = Date.now())
   const days = Math.ceil((startOfToday.getTime() - changedAt) / (24 * 60 * 60 * 1000));
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
+

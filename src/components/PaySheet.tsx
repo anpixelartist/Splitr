@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Check, Copy, Download, Loader2, Share2, ShieldCheck } from 'lucide-react';
 import { formatMoney } from '../lib/money';
 import { maskUpiId, upiPayLink } from '../lib/upi';
+import { isAndroid, openUpiAppLink, preferredUpiApp, UPI_CHOOSER_LINK } from '../lib/upiApps';
+import { UpiAppPicker } from './UpiAppPicker';
 import { qrModules, qrPath, qrPng } from '../lib/qr';
 
 /** NPCI's limit for paying a person from a shared QR image */
@@ -41,6 +43,9 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
   const [busy, setBusy] = useState<'share' | 'save' | 'record' | null>(null);
   const [copied, setCopied] = useState<'id' | 'amount' | null>(null);
   const [showId, setShowId] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [myApp, setMyApp] = useState(preferredUpiApp);
+  const [choosingApp, setChoosingApp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const money = formatMoney(amount, 'INR');
   const fileName = `splitr-pay-${payeeName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
@@ -66,6 +71,7 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
       const a = document.createElement('a');
       a.href = url; a.download = fileName; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setSaved(true);
     } catch {
       setError('Couldn’t save the QR.');
     } finally { setBusy(null); }
@@ -85,6 +91,28 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
   };
 
   const shareable = canShareImages();
+  const android = isAndroid();
+  // Android's own list of installed UPI apps (an empty payment link: no payee,
+  // no amount). Backup: Splitr's list, and the app picked from it last time.
+  const appButtons = android && (
+    <div className="space-y-2">
+      <a
+        href={UPI_CHOOSER_LINK}
+        className="block w-full text-center py-3 rounded-2xl bg-gray-100 text-gray-900 font-semibold active:scale-[0.98]"
+      >
+        Open UPI app
+      </a>
+      {choosingApp ? (
+        <UpiAppPicker onPicked={app => { setMyApp(app); setChoosingApp(false); }} onCancel={() => setChoosingApp(false)} />
+      ) : (
+        <p className="text-xs text-gray-500 text-center">
+          Your app not opening properly?{' '}
+          {myApp && <><a href={openUpiAppLink(myApp)} className="font-semibold text-blue-600">Open {myApp.name}</a>{' · '}</>}
+          <button type="button" onClick={() => setChoosingApp(true)} className="font-semibold text-blue-600">Pick from list</button>
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div className="bg-surface w-full max-w-md sheet rounded-t-3xl sm:rounded-3xl shadow-xl flex flex-col max-h-[90dvh] overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0">
@@ -95,7 +123,7 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
         <div className="min-w-0">
           <h2 className="text-lg font-bold truncate">{paying ? `Pay ${otherName} ${money}` : `${otherName} pays you ${money}`}</h2>
           <p className="text-sm text-gray-500 truncate">
-            {paying ? 'In your own UPI app: nothing to type' : `Ask ${otherName} to scan this with any UPI app`}
+            {paying ? 'Save the QR, then scan it in your UPI app' : `Ask ${otherName} to scan this with any UPI app`}
           </p>
         </div>
       </div>
@@ -114,23 +142,23 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
         )}
 
         {modules && paying && (
-          <div className="space-y-2">
-            {shareable ? (
-              <button onClick={share} disabled={!!busy} className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white font-semibold py-3.5 rounded-2xl active:scale-[0.98] disabled:opacity-60">
-                {busy === 'share' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Share2 className="w-5 h-5" />}
-                Pay in a UPI app
-              </button>
-            ) : null}
-            <button onClick={save} disabled={!!busy} className={`w-full flex items-center justify-center gap-2 font-semibold py-3 rounded-2xl active:scale-[0.98] disabled:opacity-60 ${shareable ? 'text-blue-600' : 'bg-blue-600 text-white'}`}>
-              {busy === 'save' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
-              Save QR
+          <div className="space-y-3">
+            <button onClick={save} disabled={!!busy} className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white font-semibold py-3.5 rounded-2xl active:scale-[0.98] disabled:opacity-60">
+              {busy === 'save' ? <Loader2 className="w-5 h-5 animate-spin" /> : saved ? <Check className="w-5 h-5" /> : <Download className="w-5 h-5" />}
+              {saved ? 'QR saved' : 'Save QR'}
             </button>
-            <p className="text-xs text-gray-500 text-center">
-              {shareable
-                ? 'Pick your UPI app. If it doesn’t open the QR, save it and use “Scan from gallery”.'
-                : 'Scan it with a UPI app on your phone, or save it and use “Scan from gallery”.'}
-              {overLimit && ` Above ${formatMoney(SHARED_QR_LIMIT, 'INR')}, UPI apps may decline a saved or shared QR: scan it from this screen with another phone, or pay by UPI ID.`}
-            </p>
+            <ol className="rounded-2xl border border-gray-200 px-4 py-3 space-y-1.5 text-sm text-gray-700 list-decimal list-inside marker:text-gray-400">
+              <li>Open your UPI app{android ? ' below' : ' (GPay, PhonePe, Paytm…)'}</li>
+              <li>Tap <strong>Scan</strong>, then the <strong>gallery</strong> icon</li>
+              <li>Pick the Splitr QR: {payeeName}’s name and {money} fill in</li>
+            </ol>
+            {appButtons}
+            {(!android || overLimit) && (
+              <p className="text-xs text-gray-500 text-center">
+                {!android && 'On a computer? Scan this screen with your phone’s UPI app instead.'}
+                {overLimit && ` Above ${formatMoney(SHARED_QR_LIMIT, 'INR')}, a UPI app may decline a QR from the gallery: then pay by UPI ID.`}
+              </p>
+            )}
           </div>
         )}
 
@@ -166,6 +194,11 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
                   {copied === 'amount' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}{copied === 'amount' ? 'Copied' : 'Copy'}
                 </button>
               </dl>
+            )}
+            {showId && (
+              <p className="px-4 pb-3 text-xs text-gray-500">
+                Copy the UPI ID, open your UPI app{android ? ' above' : ''} and choose <strong>Pay UPI ID</strong>. You’ll type the amount there.
+              </p>
             )}
           </div>
         )}
