@@ -7,6 +7,7 @@ import {
 } from 'firebase/firestore';
 import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus } from '../types';
 import { useAuth } from './AuthContext';
+import { useLoadingScreen } from '../components/LoadingScreen';
 import { useToast } from './ToastContext';
 import { calculateBalances, isSettled, validateExpense } from '../lib/settlement';
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
@@ -100,6 +101,9 @@ const byNewest = (a: { createdAt: string }, b: { createdAt: string }) =>
 // 6 chars from a 31-symbol alphabet without look-alikes (0/O, 1/I/L) ≈ 887M codes.
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
+
+// How long the first load waits for the server before showing what it has
+const GROUPS_WAIT_MS = 15_000;
 
 const randomGroupCode = () => {
   const bytes = new Uint8Array(CODE_LENGTH);
@@ -266,27 +270,50 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (!isFirebaseConfigured) return;
 
+    // Until the server has answered once, there's nothing to show yet: say so
+    // (the loader) instead of showing "No groups yet" and then the groups
+    // popping in. Offline, or if the server takes too long, stop waiting.
+    let waiting = saved.length === 0;
+    const stopWaiting = () => { waiting = false; setLoading(false); };
+    const giveUp = setTimeout(stopWaiting, GROUPS_WAIT_MS);
+    const onOffline = () => { if (waiting) stopWaiting(); };
+    window.addEventListener('offline', onOffline);
+
     const q = query(collection(db, 'groups'), where('members', 'array-contains', uid));
     const unsub = onSnapshot(
       q,
+      // Metadata changes too, so the server's first answer arrives even when
+      // it only confirms what the cache said (e.g. "no groups at all")
+      { includeMetadataChanges: true },
       (snapshot) => {
-        // An empty answer from the local cache on first load just means "not
-        // synced yet" — keep the localStorage seed. Anything else is the truth,
-        // including an empty list from the server (all groups left/deleted).
-        if (snapshot.empty && snapshot.metadata.fromCache) { setLoading(false); return; }
+        // An empty answer from the local cache just means "not synced yet":
+        // keep the localStorage seed and keep waiting, unless offline.
+        if (snapshot.empty && snapshot.metadata.fromCache) {
+          if (waiting && !navigator.onLine) stopWaiting();
+          return;
+        }
+        // Nothing changed but the metadata, and we're not waiting on it
+        if (!waiting && snapshot.docChanges().length === 0) return;
         const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
         setGroups(data);
         groupsRef.current = data;
         lsSave(groupsLsKey(uid), data);
-        setLoading(false);
+        stopWaiting();
       },
       (err) => {
         console.error('[Splitr] groups listener failed', err);
-        setLoading(false);
+        stopWaiting();
       },
     );
-    return unsub;
+    return () => {
+      unsub();
+      clearTimeout(giveUp);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [uid]);
+
+  // The first load on this device (nothing saved yet) shows the app's loader
+  useLoadingScreen(!!uid && loading && groups.length === 0, 'Loading your groups');
 
   // ── Listen for the current group doc ──────────────────────────────────────
   useEffect(() => {
