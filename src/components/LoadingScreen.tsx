@@ -55,9 +55,11 @@ type Props = {
   detail?: string;
   /** 0..1 when the work reports how far along it is */
   progress?: number;
+  /** Shows a Cancel button for waits the person may walk away from */
+  onCancel?: () => void;
 };
 
-const LoadingScreen: React.FC<Props> = ({ show, label, detail, progress }) => {
+const LoadingScreen: React.FC<Props> = ({ show, label, detail, progress, onCancel }) => {
   const phase = usePresence(show);
   if (phase === 'hidden') return null;
   const done = phase === 'finishing' || phase === 'leaving';
@@ -78,6 +80,11 @@ const LoadingScreen: React.FC<Props> = ({ show, label, detail, progress }) => {
         )}
       </p>
       {detail && !done && <p className="mt-2 max-w-xs text-sm text-gray-500 anim-fade-in-up">{detail}</p>}
+      {onCancel && !done && (
+        <button onClick={onCancel} className="mt-6 px-5 py-2 rounded-full text-sm font-semibold text-gray-600 hover:bg-gray-100 transition-colors">
+          Cancel
+        </button>
+      )}
     </div>
   );
 };
@@ -152,7 +159,7 @@ export const SplitLoader: React.FC<{ progress?: number; done?: boolean; classNam
 // fade out even when the screen that asked has already been replaced (a group
 // that finished loading, a join that went through).
 
-type Request = { label: string; detail?: string; progress?: number };
+type Request = { label: string; detail?: string; progress?: number; onCancel?: () => void };
 const LoadingContext = createContext<(id: string, request: Request | null) => void>(() => {});
 
 export const LoadingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -168,12 +175,12 @@ export const LoadingProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const latest = requests.length > 0 ? requests[requests.length - 1][1] : null;
-  if (latest && (latest.label !== shown.label || latest.detail !== shown.detail || latest.progress !== shown.progress)) setShown(latest);
+  if (latest && (latest.label !== shown.label || latest.detail !== shown.detail || latest.progress !== shown.progress || latest.onCancel !== shown.onCancel)) setShown(latest);
 
   return (
     <LoadingContext.Provider value={set}>
       {children}
-      <LoadingScreen show={!!latest} label={shown.label} detail={shown.detail} progress={shown.progress} />
+      <LoadingScreen show={!!latest} label={shown.label} detail={shown.detail} progress={shown.progress} onCancel={latest ? shown.onCancel : undefined} />
     </LoadingContext.Provider>
   );
 };
@@ -184,12 +191,17 @@ export const LoadingProvider: React.FC<{ children: React.ReactNode }> = ({ child
  * coin then spins with the work and a ring fills.
  */
 // eslint-disable-next-line react/only-export-components
-export function useLoadingScreen(active: boolean, label: string, options: { detail?: string; progress?: number } = {}) {
+export function useLoadingScreen(active: boolean, label: string, options: { detail?: string; progress?: number; onCancel?: () => void } = {}) {
   const set = useContext(LoadingContext);
   const id = useId();
   const { detail, progress } = options;
+  // A stable function, so a new callback each render doesn't restart the request
+  const cancelRef = useRef(options.onCancel);
+  useEffect(() => { cancelRef.current = options.onCancel; });
+  const cancel = useCallback(() => cancelRef.current?.(), []);
+  const cancellable = !!options.onCancel;
   useEffect(() => {
-    set(id, active ? { label, detail, progress } : null);
-  }, [set, id, active, label, detail, progress]);
+    set(id, active ? { label, detail, progress, onCancel: cancellable ? cancel : undefined } : null);
+  }, [set, id, active, label, detail, progress, cancellable, cancel]);
   useEffect(() => () => set(id, null), [set, id]);
 }

@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseReceipt, type ParsedReceipt } from '../../src/lib/receipts';
+import { greyAndInvert, readSize, TESSERACT_PARAMS } from '../../src/lib/receipts/prepare';
 import { fromMlKit, fromTesseract, type OcrPage } from '../../src/lib/receipts/layout';
 
 const CORPUS = process.env.SPLITR_OCR_CORPUS ?? path.join(os.homedir(), '.splitr', 'ocr-corpus');
@@ -35,25 +36,28 @@ function importExport(file: string) {
   console.log(`${list.length} receipts in ${CORPUS}. Add the right answers to truth.json (see README).`);
 }
 
-// The web app's preparation (lib/receipts/ocr.ts): longest side 1600, grey,
+// The web app's preparation (lib/receipts/prepare.ts): read width, grey,
 // light-on-dark turned dark-on-light. macOS `sips` decodes the image.
 function prepare(image: string): Buffer {
   const tmp = path.join(os.tmpdir(), `ocr-bench-${process.pid}.bmp`);
-  execFileSync('sips', ['-s', 'format', 'bmp', '-Z', '1600', image, '--out', tmp], { stdio: 'ignore' });
+  const dim = execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', image]).toString();
+  const iw = Number(dim.match(/pixelWidth: (\d+)/)![1]), ih = Number(dim.match(/pixelHeight: (\d+)/)![1]);
+  const size = readSize(iw, ih);
+  execFileSync('sips', ['-s', 'format', 'bmp', '--resampleHeightWidth', String(size.height), String(size.width), image, '--out', tmp], { stdio: 'ignore' });
   const b = Buffer.from(fs.readFileSync(tmp));
   fs.unlinkSync(tmp);
   const off = b.readUInt32LE(10), w = b.readInt32LE(18), h = Math.abs(b.readInt32LE(22)), bpp = b.readUInt16LE(28) / 8;
   const row = Math.ceil((w * bpp) / 4) * 4;
-  let sum = 0;
+  // BMP (BGR, padded rows) to RGBA and back, around the shared grey/invert
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = off + y * row + x * bpp, o = (y * w + x) * 4;
+    rgba[o] = b[i + 2]; rgba[o + 1] = b[i + 1]; rgba[o + 2] = b[i];
+  }
+  greyAndInvert(rgba);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = off + y * row + x * bpp;
-    const g = 0.114 * b[i] + 0.587 * b[i + 1] + 0.299 * b[i + 2];
-    b[i] = b[i + 1] = b[i + 2] = g;
-    sum += g;
-  }
-  if (sum / (w * h) < 128) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = off + y * row + x * bpp;
-    b[i] = b[i + 1] = b[i + 2] = 255 - b[i];
+    b[i] = b[i + 1] = b[i + 2] = rgba[(y * w + x) * 4];
   }
   return b;
 }
@@ -61,6 +65,7 @@ function prepare(image: string): Buffer {
 async function runTesseract() {
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng', 1, { langPath: path.resolve('node_modules/@tesseract.js-data/eng/4.0.0_best_int'), cacheMethod: 'none' });
+  await worker.setParameters({ ...TESSERACT_PARAMS, ...JSON.parse(process.env.TESS_EXTRA ?? '{}') });
   const out = path.join(CORPUS, 'tesseract');
   fs.mkdirSync(out, { recursive: true });
   for (const s of shares()) {

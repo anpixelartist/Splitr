@@ -9,6 +9,7 @@ import { recordGroupUse } from '../lib/groupUse';
 import { ArrowLeft, Share2, Plus, Crown, Trash2, CheckCircle2, MoreHorizontal, LogOut, ChevronDown, ChevronRight, SearchX, UserPlus, Loader2, Copy, ArrowRight, X, Pencil, ShieldCheck, ShieldOff, Unlink } from 'lucide-react';
 import { calculateBalances, isSettled } from '../lib/settlement';
 import { AddExpenseModal } from '../components/AddExpenseModal';
+import { ScanReceiptButton } from '../components/ScanReceiptButton';
 import { SettleModal } from '../components/SettleModal';
 import { BalanceHero } from '../components/BalanceHero';
 import { ExpenseFeed } from '../components/ExpenseFeed';
@@ -793,7 +794,7 @@ export const GroupDetails: React.FC = () => {
 
       {/* ── Add expense: floats over the list instead of taking a bar ── */}
       <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none">
-        <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-4 lg:px-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-center lg:justify-start">
+        <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-4 lg:px-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-center lg:justify-start gap-3">
           <m.button
             onClick={() => { setActiveTab('expenses'); setIsAddExpenseOpen(true); }}
             whileTap={{ scale: 0.94 }}
@@ -803,6 +804,13 @@ export const GroupDetails: React.FC = () => {
           >
             <Plus className="w-[1.375rem] h-[1.375rem]" strokeWidth={2.5} aria-hidden="true" /> Add expense
           </m.button>
+          {isMember && (
+            <ScanReceiptButton
+              inr={currency === 'INR'}
+              listen={!isAddExpenseOpen && !openExpense && !isSettleOpen}
+              onRead={p => { setPrefill(p); setActiveTab('expenses'); setIsAddExpenseOpen(true); }}
+            />
+          )}
         </div>
       </div>
 
