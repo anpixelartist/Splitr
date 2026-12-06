@@ -1,9 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { arrayRemove, deleteField, doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { db, isFirebaseConfigured } from '../firebase/config';
 import { useAuth } from './AuthContext';
 import { useGroup } from './GroupContext';
 import { seenUpdates } from '../lib/activity';
+import { pinnedOrder } from '../lib/pins';
 import type { Group } from '../types';
 
 // ─── My home-screen preferences: pinned groups and what I've already seen ────
@@ -15,6 +16,8 @@ type Prefs = {
   pinned: string[];              // group ids, newest pin first
   seen: Record<string, number>;  // group id → activity.n I last saw (lib/activity.ts)
 };
+
+
 
 interface PrefsContextType extends Prefs {
   togglePin: (groupId: string) => void;
@@ -34,12 +37,17 @@ const localKey = (uid: string) => `splitr_prefs_${uid}`;
 
 /** Only well-formed values: the doc is mine, but older apps or bugs could leave anything */
 const readPrefs = (data: Record<string, unknown> | undefined): Prefs => {
-  const pinned = Array.isArray(data?.pinned) ? data.pinned.filter((x): x is string => typeof x === 'string') : [];
+  const legacy = Array.isArray(data?.pinned) ? data.pinned.filter((x): x is string => typeof x === 'string') : [];
+  const rawPins = data?.pins && typeof data.pins === 'object' && !Array.isArray(data.pins) ? data.pins as Record<string, unknown> : {};
+  const pins = Object.fromEntries(
+    Object.entries(rawPins).filter(([, t]) => typeof t === 'number' && Number.isFinite(t)),
+  ) as Record<string, number>;
+  const pinned = pinnedOrder({ pins, legacy });
   const rawSeen = data?.seen && typeof data.seen === 'object' && !Array.isArray(data.seen) ? data.seen as Record<string, unknown> : {};
   const seen = Object.fromEntries(
     Object.entries(rawSeen).filter(([, n]) => typeof n === 'number' && Number.isInteger(n) && n >= 0),
   ) as Record<string, number>;
-  return { pinned: [...new Set(pinned)], seen };
+  return { pinned, seen };
 };
 
 const loadLocal = (uid: string): Prefs => {
@@ -85,7 +93,7 @@ export const PrefsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [uid]);
 
   // Optimistic: update here at once, then write just the changed fields
-  const write = useCallback((change: Partial<Prefs>, next: Prefs) => {
+  const write = useCallback((change: Record<string, unknown>, next: Prefs) => {
     if (!uid) return;
     prefsRef.current = next;
     setPrefs(next);
@@ -97,11 +105,15 @@ export const PrefsProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const togglePin = useCallback((groupId: string) => {
     const cur = prefsRef.current;
-    const pinned = cur.pinned.includes(groupId)
-      ? cur.pinned.filter(id => id !== groupId)
-      : [groupId, ...cur.pinned];
-    // An array is replaced as a whole by a merge write
-    write({ pinned }, { ...cur, pinned });
+    const unpin = cur.pinned.includes(groupId);
+    const pinned = unpin ? cur.pinned.filter(id => id !== groupId) : [groupId, ...cur.pinned];
+    // Only this group's entry changes on the server (and it leaves the old list)
+    write(
+      unpin
+        ? { pins: { [groupId]: deleteField() }, pinned: arrayRemove(groupId) }
+        : { pins: { [groupId]: Date.now() } },
+      { ...cur, pinned },
+    );
   }, [write]);
 
   const markSeenMany = useCallback((updates: Record<string, number>) => {
