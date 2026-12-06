@@ -22,6 +22,7 @@ import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
 import { effectiveStatus, allowedActions } from '../lib/payments';
 import { ledger, overpayment, planAfterPending } from '../lib/ledger';
+import { labelMap } from '../lib/customLabels';
 import { receiptFor } from '../lib/receipts/handoff';
 import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
 import { type Expense, type PaymentStatus, type SettlementRecord } from '../types';
@@ -61,7 +62,9 @@ export const GroupDetails: React.FC = () => {
     claimParticipant,
     unlinkClaim,
     payIds, payIdChangedAt,
+    labels,
   } = useGroup();
+  const labelsById = useMemo(() => labelMap(labels), [labels]);
 
   const { showToast } = useToast();
   const currency = currentGroup?.currency ?? DEFAULT_CURRENCY;
@@ -573,6 +576,7 @@ export const GroupDetails: React.FC = () => {
               <ExpenseFeed
                 key={currentGroup.id}
                 expenses={expenses}
+                labels={labelsById}
                 uid={user?.uid}
                 nameOf={nameOf}
                 money={money}

@@ -1,6 +1,8 @@
 import { EXPENSE_CATEGORIES, type CategorySource, type ExpenseCategory } from '../types';
 import { normalizeSearch } from './activity';
 import { expenseCategory } from './expenseFeed';
+import { LABEL_ID_PATTERN } from './customLabels';
+import type { CustomLabel } from '../types';
 
 // ─── Remembering names and labels per place ──────────────────────────────────
 //
@@ -21,18 +23,28 @@ export type PlaceName = {
   count: number;             // times it was used
   at: number;                // ms, last used
   amount: number;            // the amount of the last use
-  label?: ExpenseCategory;   // the label it was last saved with
-};
+  label?: ExpenseCategory;   // the label it was last saved with (a custom label's base)
+} & RememberedCustom;
+
+/** A custom label chosen last time: only offered again in the group it belongs to */
+export type RememberedCustom = { labelId?: string; labelGroup?: string };
 
 /** What is remembered about one place */
 export type Place = {
   names: PlaceName[];
   label?: ExpenseCategory;   // the label of the most recent use
   at: number;                // ms, last used
-};
+} & RememberedCustom;
 
 /** A name typed on an expense, with its label */
-export type TypedName = { name: string; label?: ExpenseCategory; at: number };
+export type TypedName = { name: string; label?: ExpenseCategory; at: number } & RememberedCustom;
+
+/** The two fields kept next to `label` when it was a custom label; old documents have neither */
+function parseCustom(d: { labelId?: unknown; labelGroup?: unknown }): RememberedCustom {
+  return typeof d.labelId === 'string' && LABEL_ID_PATTERN.test(d.labelId)
+    && typeof d.labelGroup === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(d.labelGroup)
+    ? { labelId: d.labelId, labelGroup: d.labelGroup } : {};
+}
 
 const isCategory = (v: unknown): v is ExpenseCategory => EXPENSE_CATEGORIES.includes(v as ExpenseCategory);
 
@@ -113,7 +125,7 @@ export function recommend(place: Place | undefined, strong: boolean, now: number
  */
 export function recordPlaceName(
   place: Place | undefined,
-  use: { name: string; amount: number; label?: ExpenseCategory; now: number },
+  use: { name: string; amount: number; label?: ExpenseCategory; now: number } & RememberedCustom,
   replacing?: string,
 ): Place {
   const key = normalizeName(use.name);
@@ -128,22 +140,30 @@ export function recordPlaceName(
   if (found) {
     if (!same) found.count += 1;
     found.name = use.name; found.at = use.now; found.amount = use.amount;
-    if (use.label) found.label = use.label; else delete found.label;
+    delete found.label; delete found.labelId; delete found.labelGroup;
+    if (use.label) Object.assign(found, { label: use.label }, customOf(use));
   } else {
-    names.push({ name: use.name, count: 1, at: use.now, amount: use.amount, ...(use.label ? { label: use.label } : {}) });
+    names.push({ name: use.name, count: 1, at: use.now, amount: use.amount, ...(use.label ? { label: use.label, ...customOf(use) } : {}) });
   }
   if (names.length > MAX_PLACE_NAMES) {
     const keep = rankNames(names.filter(n => n.name !== use.name), use.now).slice(0, MAX_PLACE_NAMES - 1);
     names = [...keep, names.find(n => n.name === use.name)!];
   }
-  return { names, at: use.now, ...(use.label ? { label: use.label } : place?.label ? { label: place.label } : {}) };
+  return {
+    names, at: use.now,
+    ...(use.label ? { label: use.label, ...customOf(use) }
+      : place?.label ? { label: place.label, ...customOf(place) } : {}),
+  };
 }
 
+/** The custom-label fields to keep: both or neither */
+const customOf = (c: RememberedCustom): RememberedCustom => (c.labelId && c.labelGroup ? { labelId: c.labelId, labelGroup: c.labelGroup } : {});
+
 /** Your latest typed names, newest first, each name once */
-export function rememberTyped(entries: TypedName[], name: string, label: ExpenseCategory | undefined, now: number): TypedName[] {
+export function rememberTyped(entries: TypedName[], name: string, label: ExpenseCategory | undefined, now: number, custom: RememberedCustom = {}): TypedName[] {
   const key = normalizeName(name);
   const rest = entries.filter(e => normalizeName(e.name) !== key);
-  return [{ name, ...(label ? { label } : {}), at: now }, ...rest].slice(0, MAX_TYPED_NAMES);
+  return [{ name, ...(label ? { label, ...customOf(custom) } : {}), at: now }, ...rest].slice(0, MAX_TYPED_NAMES);
 }
 
 /** Past names that start like what is being typed (any word of them), newest first, never the typed name itself */
@@ -161,7 +181,25 @@ export function suggestTyped(entries: TypedName[], typed: string, limit = MAX_SU
 
 // ─── The label shown on the form ─────────────────────────────────────────────
 
-export type LabelChoice = { category: ExpenseCategory; source: CategorySource };
+/** `labelId`: the group's custom label chosen (`category` is then its base) */
+export type LabelChoice = { category: ExpenseCategory; source: CategorySource; labelId?: string };
+
+/**
+ * A remembered label for this group: its custom label when it was one of THIS
+ * group's and still exists; otherwise just the built-in label it was based on
+ * (another group's custom label, or one since deleted).
+ */
+export function remembered(
+  label: ExpenseCategory,
+  custom: RememberedCustom,
+  ctx: { groupId?: string; labels?: readonly CustomLabel[] },
+): LabelChoice {
+  const found = custom.labelId && ctx.groupId && custom.labelGroup === ctx.groupId
+    ? ctx.labels?.find(l => l.id === custom.labelId) : undefined;
+  return found
+    ? { category: found.base, source: 'suggested', labelId: found.id }
+    : { category: label, source: 'suggested' };
+}
 
 /**
  * The label for the form as it is now, worked out afresh on every change:
@@ -178,18 +216,24 @@ export function chooseLabel(input: {
   description: string;
   payee?: string;
   /** Names remembered at this place first, then typed names */
-  known: { name: string; label?: ExpenseCategory }[];
+  known: ({ name: string; label?: ExpenseCategory } & RememberedCustom)[];
   placeLabel?: ExpenseCategory;
+  /** What the place remembered beyond the built-in label */
+  placeCustom?: RememberedCustom;
+  /** The group being added to and its custom labels: so a remembered custom label can be used */
+  groupId?: string;
+  labels?: readonly CustomLabel[];
 }): LabelChoice {
+  const ctx = { groupId: input.groupId, labels: input.labels };
   if (input.picked) return input.picked;
   const key = normalizeName(input.description);
   if (key) {
     const hit = input.known.find(k => k.label && normalizeName(k.name) === key);
-    if (hit?.label) return { category: hit.label, source: 'suggested' };
+    if (hit?.label) return remembered(hit.label, hit, ctx);
     const guess = expenseCategory(input.description);
     if (guess !== 'other') return { category: guess, source: 'guessed' };
   }
-  if (input.placeLabel) return { category: input.placeLabel, source: 'suggested' };
+  if (input.placeLabel) return remembered(input.placeLabel, input.placeCustom ?? {}, ctx);
   const fromPayee = input.payee ? expenseCategory(input.payee) : 'other';
   return { category: fromPayee, source: 'guessed' };
 }
@@ -199,17 +243,17 @@ export function chooseLabel(input: {
 const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 
 export function parsePlace(data: unknown): Place | undefined {
-  const d = data as { names?: unknown; label?: unknown; at?: unknown } | undefined;
+  const d = data as { names?: unknown; label?: unknown; at?: unknown; labelId?: unknown; labelGroup?: unknown } | undefined;
   if (!d || !Array.isArray(d.names)) return undefined;
   const names: PlaceName[] = [];
   for (const n of d.names.slice(0, MAX_PLACE_NAMES)) {
     if (!n || typeof n.name !== 'string' || !n.name) continue;
     names.push({
       name: n.name, count: Math.max(1, num(n.count, 1)), at: num(n.at), amount: num(n.amount),
-      ...(isCategory(n.label) ? { label: n.label } : {}),
+      ...(isCategory(n.label) ? { label: n.label, ...parseCustom(n) } : {}),
     });
   }
-  return { names, at: num(d.at), ...(isCategory(d.label) ? { label: d.label } : {}) };
+  return { names, at: num(d.at), ...(isCategory(d.label) ? { label: d.label, ...parseCustom(d) } : {}) };
 }
 
 export function parseTypedNames(data: unknown): TypedName[] {
@@ -217,5 +261,5 @@ export function parseTypedNames(data: unknown): TypedName[] {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_TYPED_NAMES)
     .filter(e => e && typeof e.name === 'string' && e.name)
-    .map(e => ({ name: e.name as string, at: num(e.at), ...(isCategory(e.label) ? { label: e.label } : {}) }));
+    .map(e => ({ name: e.name as string, at: num(e.at), ...(isCategory(e.label) ? { label: e.label, ...parseCustom(e) } : {}) }));
 }

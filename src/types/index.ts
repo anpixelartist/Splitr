@@ -56,6 +56,7 @@ export type Expense = {
   source?: ExpenseSource; // added from a shared UPI receipt
   category?: ExpenseCategory;          // its label (absent on older expenses: guessed from the description)
   categorySource?: CategorySource;     // how the label was set
+  labelId?: string;                    // a custom label of this group (lib/customLabels.ts); `category` is then its base
   placeKey?: string;                   // receipt expenses: HMAC of the place with its adder's own secret (lib/places.ts)
 };
 
@@ -73,6 +74,23 @@ export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
  */
 export const CATEGORY_SOURCES = ['picked', 'suggested', 'guessed'] as const;
 export type CategorySource = (typeof CATEGORY_SOURCES)[number];
+
+/** The colours a custom label can have: keys of LABEL_COLORS in lib/categoryLook.ts (same list in firestore.rules) */
+export const LABEL_COLOR_IDS = [
+  'orange', 'purple', 'brown', 'green', 'blue', 'coral', 'sky', 'indigo', 'teal', 'yellow', 'pink', 'red', 'gray',
+] as const;
+export type LabelColor = (typeof LABEL_COLOR_IDS)[number];
+
+/** A label a group made up: groups/{gid}/labels/{id}. Members only; the group's expenses point at it by `labelId`. */
+export type CustomLabel = {
+  id: string;
+  name: string;               // 1 to 24 characters
+  emoji: string;
+  color: LabelColor;
+  base: ExpenseCategory;      // the built-in label its expenses count as (totals, the connector)
+  createdBy: string;          // uid: they and the group's admins can change or delete it
+  createdAt: number;          // ms, server time
+};
 
 /** Apps a shared UPI receipt can come from ('other': not recognised) */
 export const RECEIPT_APPS = ['phonepe', 'bhim', 'supermoney', 'paytm', 'gpay', 'other'] as const;

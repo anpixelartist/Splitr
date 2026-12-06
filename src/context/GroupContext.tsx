@@ -5,7 +5,8 @@ import {
   setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp, increment, Timestamp,
   type DocumentReference,
 } from 'firebase/firestore';
-import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus } from '../types';
+import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus, CustomLabel, ExpenseCategory, LabelColor } from '../types';
+import { byCreated, canManageLabel, MAX_CUSTOM_LABELS, parseCustomLabel } from '../lib/customLabels';
 import { useAuth } from './AuthContext';
 import { useLoadingScreen } from '../components/LoadingScreen';
 import { useToast } from './ToastContext';
@@ -24,6 +25,7 @@ import { markExpenseAdded } from '../lib/prefill';
 // ─── Firestore layout ────────────────────────────────────────────────────────
 //   groups/{groupId}                      group doc (members, admins, names…)
 //   groups/{groupId}/expenses/{id}        expenses
+//   groups/{groupId}/labels/{id}          custom labels the group made up (members only)
 //   groups/{groupId}/settlements/{id}     recorded settlement payments
 //   users/{uid}                           profile + contacts, pinned groups, seen activity (PrefsContext)
 // Sub-collections let the security rules restrict reads to group members.
@@ -34,6 +36,7 @@ const expensesCol = (gid: string) => collection(db, 'groups', gid, 'expenses');
 const payIdsCol = (gid: string) => collection(db, 'groups', gid, 'payIds');
 // Group secrets only members can read (groups/{gid}/keys/receipts)
 const receiptKeyDoc = (gid: string) => doc(db, 'groups', gid, 'keys', 'receipts');
+const labelsCol = (gid: string) => collection(db, 'groups', gid, 'labels');
 const settlementsCol = (gid: string) => collection(db, 'groups', gid, 'settlements');
 
 // ─── localStorage helpers ───────────────────────────────────────────────────
@@ -55,6 +58,7 @@ function lsDel(key: string) {
 
 const groupsLsKey = (uid: string) => `groups_${uid}`;
 const expensesLsKey = (uid: string, groupId: string) => `expenses_${uid}_${groupId}`;
+const labelsLsKey = (uid: string, groupId: string) => `labels_${uid}_${groupId}`;
 const settlementsLsKey = (uid: string, groupId: string) => `settlements_${uid}_${groupId}`;
 
 // Older versions stored expenses/settlements under unscoped keys. Move them
@@ -137,6 +141,8 @@ interface GroupContextType {
   currentGroupStatus: GroupStatus;
   setCurrentGroupId: (id: string | null) => void;
   expenses: Expense[];
+  /** The group's custom labels, oldest first */
+  labels: CustomLabel[];
   settlementRecords: SettlementRecord[];
   loading: boolean;
   /** The server has answered for this account's groups (not just the local cache) */
@@ -154,7 +160,13 @@ interface GroupContextType {
   /** This group's key for hashing shared receipts (lib/receipts/key.ts); undefined offline or local-only */
   receiptKey: () => Promise<string | undefined>;
   /** The person who added it, or an admin. Keeps its date and position. */
-  updateExpense: (id: string, changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits'> & Partial<Pick<Expense, 'split' | 'category' | 'categorySource'>>) => Promise<void>;
+  updateExpense: (id: string, changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits'> & Partial<Pick<Expense, 'split' | 'category' | 'categorySource' | 'labelId'>>) => Promise<void>;
+  /** Any member. Throws a readable message when the name is taken or the group has too many. Returns the new label's id. */
+  createLabel: (input: { name: string; emoji: string; color: LabelColor; base: ExpenseCategory }) => Promise<string>;
+  /** Its creator or an admin */
+  updateLabel: (id: string, changes: { name: string; emoji: string; color: LabelColor }) => Promise<void>;
+  /** Its creator or an admin. Expenses keep their built-in label and show that. */
+  deleteLabel: (id: string) => Promise<void>;
   /** Hides it now and deletes it after DELETE_UNDO_MS unless undone. */
   deleteExpense: (id: string) => Promise<void>;
   undoDeleteExpense: (id: string) => void;
@@ -177,7 +189,7 @@ interface GroupContextType {
 
 const GroupContext = createContext<GroupContextType>({
   groups: [], currentGroup: null, currentGroupStatus: 'idle', setCurrentGroupId: () => {},
-  expenses: [], settlementRecords: [], loading: true, groupsFromServer: false, isAdmin: false, isMember: false,
+  expenses: [], labels: [], settlementRecords: [], loading: true, groupsFromServer: false, isAdmin: false, isMember: false,
   payIds: {},
   payIdChangedAt: {},
   createGroup: async () => '',
@@ -187,6 +199,9 @@ const GroupContext = createContext<GroupContextType>({
   addExpense: async () => {},
   receiptKey: async () => undefined,
   updateExpense: async () => {},
+  createLabel: async () => '',
+  updateLabel: async () => {},
+  deleteLabel: async () => {},
   deleteExpense: async () => {},
   undoDeleteExpense: () => {},
   recordSettlements: async () => {},
@@ -214,6 +229,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [currentGroup, setCurrentGroup] = useState<Group | null>(null);
   const [currentGroupStatus, setCurrentGroupStatus] = useState<GroupStatus>('idle');
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [labels, setLabels] = useState<CustomLabel[]>([]);
   const [settlementRecords, setSettlementRecords] = useState<SettlementRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -382,9 +398,11 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!currentGroupId || !uid || !isMember) {
       setExpenses([]);
       setSettlementRecords([]);
+      setLabels([]);
       return;
     }
     const gid = currentGroupId;
+    setLabels(lsGet<CustomLabel>(labelsLsKey(uid, gid)));
     setExpenses(lsGetMigrating<Expense>(expensesLsKey(uid, gid), `expenses_${gid}`));
     setSettlementRecords(lsGetMigrating<SettlementRecord>(settlementsLsKey(uid, gid), `settlements_${gid}`));
   }, [currentGroupId, uid, isMember]);
@@ -436,6 +454,33 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       settUnsub();
     };
   }, [currentGroupId, uid, canListen, listenerRetry]);
+
+  // ── Custom labels ──────────────────────────────────────────────────────────
+  // Its own retry, so a failing labels listener (say, rules not updated yet)
+  // never restarts the expense and payment listeners.
+  const [labelsRetry, setLabelsRetry] = useState(0);
+  useEffect(() => {
+    if (!isFirebaseConfigured || !currentGroupId || !uid || !canListen) return;
+    const gid = currentGroupId;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsub = onSnapshot(
+      labelsCol(gid),
+      (snapshot) => {
+        if (snapshot.empty && snapshot.metadata.fromCache) return;
+        const data = snapshot.docs
+          .map(d => parseCustomLabel(d.data(), d.id, toMillis(d.data({ serverTimestamps: 'estimate' }).createdAt)))
+          .filter((l): l is CustomLabel => !!l)
+          .sort(byCreated);
+        setLabels(data);
+        lsSave(labelsLsKey(uid, gid), data);
+      },
+      (err) => {
+        console.error('[Splitr] labels listener failed', err);
+        if (labelsRetry < 3) retryTimer = setTimeout(() => setLabelsRetry(n => n + 1), 3000 * (labelsRetry + 1));
+      },
+    );
+    return () => { clearTimeout(retryTimer); unsub(); };
+  }, [currentGroupId, uid, canListen, labelsRetry]);
 
   // ── Members' UPI IDs (Pay & split) ─────────────────────────────────────────
   const [payIds, setPayIds] = useState<Record<string, string>>({});
@@ -526,6 +571,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (uid) {
       lsDel(expensesLsKey(uid, gid));
       lsDel(settlementsLsKey(uid, gid));
+      lsDel(labelsLsKey(uid, gid));
     }
     setGroups(prev => {
       const next = prev.filter(g => g.id !== gid);
@@ -533,6 +579,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return next;
     });
     setExpenses([]);
+    setLabels([]);
     setSettlementRecords([]);
     setCurrentGroup(null);
   };
@@ -566,8 +613,14 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const purgeGroup = async (gid: string, knownExpenses: Expense[], knownSettlements: SettlementRecord[]) => {
     let refs: DocumentReference[];
     try {
-      const [exp, sett, pay] = await Promise.all([getDocs(expensesCol(gid)), getDocs(settlementsCol(gid)), getDocs(payIdsCol(gid))]);
-      refs = [...exp.docs.map(d => d.ref), ...sett.docs.map(d => d.ref), ...pay.docs.map(d => d.ref), receiptKeyDoc(gid)];
+      const [exp, sett, pay, lab] = await Promise.all([
+        getDocs(expensesCol(gid)), getDocs(settlementsCol(gid)), getDocs(payIdsCol(gid)),
+        getDocs(labelsCol(gid)).catch(() => undefined), // older rules: no labels to delete
+      ]);
+      refs = [
+        ...exp.docs.map(d => d.ref), ...sett.docs.map(d => d.ref), ...pay.docs.map(d => d.ref),
+        ...(lab?.docs.map(d => d.ref) ?? []), receiptKeyDoc(gid),
+      ];
     } catch {
       refs = [
         ...knownExpenses.map(e => doc(expensesCol(gid), e.id)),
@@ -795,7 +848,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateExpense = async (
     id: string,
-    changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits' | 'split' | 'category' | 'categorySource'>,
+    changes: Pick<Expense, 'description' | 'amount' | 'paidBy' | 'splits' | 'split' | 'category' | 'categorySource' | 'labelId'>,
   ) => {
     if (!currentGroupId || !uid) return;
     const gid = currentGroupId;
@@ -806,13 +859,58 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const editedAt = Date.now();
     setExpenses(prev => {
-      const updated = prev.map(e => e.id === id ? { ...e, ...changes, editedBy: uid, editedAt } : e);
+      const updated = prev.map(e => {
+        if (e.id !== id) return e;
+        const next: Expense = { ...e, ...changes, editedBy: uid, editedAt };
+        if (!changes.labelId) delete next.labelId; // a built-in label was picked
+        return next;
+      });
       lsSave(expensesLsKey(uid, gid), updated);
       return updated;
     });
     remote(() => updateDoc(doc(expensesCol(gid), id), {
       ...changes, editedBy: uid, editedAt: serverTimestamp(),
+      ...(!changes.labelId && existing.labelId ? { labelId: deleteField() } : {}),
     }), 'save your changes');
+  };
+
+  // ── Custom labels ────────────────────────────────────────────────────────
+  const saveLabelsLocal = (gid: string, next: CustomLabel[]) => {
+    setLabels(next);
+    if (uid) lsSave(labelsLsKey(uid, gid), next);
+  };
+
+  const createLabel = async (input: { name: string; emoji: string; color: LabelColor; base: ExpenseCategory }) => {
+    if (!currentGroupId || !uid) return '';
+    const gid = currentGroupId;
+    if (labels.length >= MAX_CUSTOM_LABELS) throw new Error(`A group can have up to ${MAX_CUSTOM_LABELS} custom labels.`);
+    const label: CustomLabel = { ...input, id: uuidv4(), createdBy: uid, createdAt: Date.now() };
+    saveLabelsLocal(gid, [...labels, label]);
+    const { id, createdAt: _at, ...fields } = label;
+    void _at;
+    remote(() => setDoc(doc(labelsCol(gid), id), { ...fields, createdAt: serverTimestamp() }), 'save the label');
+    return id;
+  };
+
+  const updateLabel = async (id: string, changes: { name: string; emoji: string; color: LabelColor }) => {
+    if (!currentGroupId || !uid) return;
+    const gid = currentGroupId;
+    const existing = labels.find(l => l.id === id);
+    if (!existing || !canManageLabel(existing, uid, isAdmin)) throw new Error('Only the person who made this label or an admin can change it.');
+    saveLabelsLocal(gid, labels.map(l => l.id === id ? { ...l, ...changes } : l));
+    remote(() => updateDoc(doc(labelsCol(gid), id), changes), 'save the label');
+  };
+
+  // Expenses keep their stored built-in label and show that once the custom
+  // one is gone. Clearing `labelId` from them would mean editing every one
+  // (only their adders and admins may, and each would read "edited").
+  const deleteLabel = async (id: string) => {
+    if (!currentGroupId || !uid) return;
+    const gid = currentGroupId;
+    const existing = labels.find(l => l.id === id);
+    if (!existing || !canManageLabel(existing, uid, isAdmin)) throw new Error('Only the person who made this label or an admin can delete it.');
+    saveLabelsLocal(gid, labels.filter(l => l.id !== id));
+    remote(() => deleteDoc(doc(labelsCol(gid), id)), 'delete the label');
   };
 
   const pendingDeletes = useRef(new Map<string, { gid: string; expense: Expense; timer: ReturnType<typeof setTimeout> }>());
@@ -974,10 +1072,10 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <GroupContext.Provider value={{
       groups, currentGroup, currentGroupStatus, setCurrentGroupId,
-      expenses: resolved.expenses, settlementRecords: resolved.settlements,
+      expenses: resolved.expenses, labels, settlementRecords: resolved.settlements,
       loading, groupsFromServer, isAdmin, isMember,
       createGroup, joinGroup, claimParticipant, unlinkClaim, receiptKey,
-      addExpense, updateExpense, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
+      addExpense, updateExpense, createLabel, updateLabel, deleteLabel, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
       promoteToAdmin, demoteAdmin, deleteGroup, leaveGroup,
       getUsersInGroup, getMemberName,
       payIds, payIdChangedAt,
