@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Check, Copy, Download, Loader2, Share2, ShieldCheck } from 'lucide-react';
 import { formatMoney } from '../lib/money';
-import { isAndroid, maskUpiId, openUpiAppLink, preferredUpiApp, rememberUpiApp, UPI_APPS, upiPayLink } from '../lib/upi';
+import { maskUpiId, upiPayLink } from '../lib/upi';
+import { isAndroid, openUpiAppLink, preferredUpiApp } from '../lib/upiApps';
+import { UpiAppPicker } from './UpiAppPicker';
 import { qrModules, qrPath, qrPng } from '../lib/qr';
 
 /** NPCI's limit for paying a person from a shared QR image */
@@ -91,8 +93,10 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
   const shareable = canShareImages();
   const android = isAndroid();
   // Opens the app on its home screen: nothing filled in, so not a payment request.
-  // One button for the app used last; the choice of all three the first time or after "Change".
-  const appButtons = android && (myApp && !choosingApp ? (
+  // One button for the app picked before; the full list the first time or after "Change".
+  const appButtons = android && (choosingApp ? (
+    <UpiAppPicker onPicked={app => { setMyApp(app); setChoosingApp(false); }} onCancel={myApp ? () => setChoosingApp(false) : undefined} />
+  ) : myApp ? (
     <div className="flex items-center gap-3">
       <a
         href={openUpiAppLink(myApp)}
@@ -105,21 +109,13 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
       </button>
     </div>
   ) : (
-    <div className="space-y-1.5">
-      <p className="text-xs text-gray-500 px-1">Your UPI app (Splitr remembers it):</p>
-      <div className="flex gap-2">
-        {UPI_APPS.map(app => (
-          <a
-            key={app.pkg}
-            href={openUpiAppLink(app)}
-            onClick={() => { rememberUpiApp(app); setMyApp(app); setChoosingApp(false); }}
-            className="flex-1 text-center py-2.5 rounded-xl bg-gray-100 text-gray-800 text-sm font-semibold active:scale-[0.97]"
-          >
-            {app.name}
-          </a>
-        ))}
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={() => setChoosingApp(true)}
+      className="w-full py-3 rounded-2xl bg-gray-100 text-gray-900 font-semibold active:scale-[0.98]"
+    >
+      Choose your UPI app
+    </button>
   ));
 
   return (

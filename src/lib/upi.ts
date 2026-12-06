@@ -56,32 +56,3 @@ export function recentUpiChange(changedAt: number | undefined, now = Date.now())
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-/** UPI apps Splitr can open, with nothing filled in (Android only) */
-export const UPI_APPS = [
-  { name: 'GPay', pkg: 'com.google.android.apps.nbu.paisa.user', scheme: 'tez' },
-  { name: 'PhonePe', pkg: 'com.phonepe.app', scheme: 'phonepe' },
-  { name: 'Paytm', pkg: 'net.one97.paytm', scheme: 'paytmmp' },
-] as const;
-
-/**
- * A link that opens a UPI app on its home screen: no payee, no amount, so it
- * isn't a payment request (NPCI only bars opening a person-to-person payment).
- * Chrome on Android opens the app, or its Play Store page if it isn't installed.
- */
-export const openUpiAppLink = (app: (typeof UPI_APPS)[number]) =>
-  `intent://#Intent;scheme=${app.scheme};package=${app.pkg};end`;
-
-/** intent:// links only work in Chrome-based browsers on Android */
-export const isAndroid = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
-
-const APP_KEY = 'splitr_upi_app';
-type UpiApp = (typeof UPI_APPS)[number];
-
-/** The UPI app this person opened last from Splitr, so the pay sheet shows just that one */
-export function preferredUpiApp(store: Storage | null = typeof localStorage === 'undefined' ? null : localStorage): UpiApp | undefined {
-  try { return UPI_APPS.find(a => a.pkg === store?.getItem(APP_KEY)); } catch { return undefined; }
-}
-
-export function rememberUpiApp(app: UpiApp, store: Storage | null = typeof localStorage === 'undefined' ? null : localStorage): void {
-  try { store?.setItem(APP_KEY, app.pkg); } catch { /* storage blocked: they'll pick again */ }
-}

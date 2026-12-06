@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskUpiId, normaliseUpiId, openUpiAppLink, preferredUpiApp, recentUpiChange, rememberUpiApp, UPI_APPS, upiPayLink } from './upi';
+import { maskUpiId, normaliseUpiId, recentUpiChange, upiPayLink } from './upi';
 
 describe('normaliseUpiId', () => {
   it('accepts UPI IDs, trimmed and lowercased', () => {
@@ -56,32 +56,3 @@ describe('recentUpiChange', () => {
   });
 });
 
-describe('opening a UPI app', () => {
-  it('opens each app by package with no payee or amount', () => {
-    for (const app of UPI_APPS) {
-      const link = openUpiAppLink(app);
-      expect(link).toBe(`intent://#Intent;scheme=${app.scheme};package=${app.pkg};end`);
-      expect(link).not.toMatch(/[?&](pa|am)=|:\/\/pay/);
-    }
-  });
-});
-
-describe('remembering the UPI app', () => {
-  const store = () => {
-    const m = new Map<string, string>();
-    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } } as unknown as Storage;
-  };
-
-  it('remembers the app picked last', () => {
-    const s = store();
-    expect(preferredUpiApp(s)).toBeUndefined();
-    rememberUpiApp(UPI_APPS[1], s);
-    expect(preferredUpiApp(s)?.name).toBe('PhonePe');
-  });
-
-  it('ignores an app it no longer knows', () => {
-    const s = store();
-    s.setItem('splitr_upi_app', 'com.example.gone');
-    expect(preferredUpiApp(s)).toBeUndefined();
-  });
-});
