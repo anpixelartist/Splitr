@@ -55,3 +55,21 @@ export function recentUpiChange(changedAt: number | undefined, now = Date.now())
   const days = Math.ceil((startOfToday.getTime() - changedAt) / (24 * 60 * 60 * 1000));
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
+
+/** UPI apps Splitr can open, with nothing filled in (Android only) */
+export const UPI_APPS = [
+  { name: 'GPay', pkg: 'com.google.android.apps.nbu.paisa.user', scheme: 'tez' },
+  { name: 'PhonePe', pkg: 'com.phonepe.app', scheme: 'phonepe' },
+  { name: 'Paytm', pkg: 'net.one97.paytm', scheme: 'paytmmp' },
+] as const;
+
+/**
+ * A link that opens a UPI app on its home screen: no payee, no amount, so it
+ * isn't a payment request (NPCI only bars opening a person-to-person payment).
+ * Chrome on Android opens the app, or its Play Store page if it isn't installed.
+ */
+export const openUpiAppLink = (app: (typeof UPI_APPS)[number]) =>
+  `intent://#Intent;scheme=${app.scheme};package=${app.pkg};end`;
+
+/** intent:// links only work in Chrome-based browsers on Android */
+export const isAndroid = () => typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);

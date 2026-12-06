@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { maskUpiId, normaliseUpiId, recentUpiChange, upiPayLink } from './upi';
+import { maskUpiId, normaliseUpiId, openUpiAppLink, recentUpiChange, UPI_APPS, upiPayLink } from './upi';
 
 describe('normaliseUpiId', () => {
   it('accepts UPI IDs, trimmed and lowercased', () => {
@@ -53,5 +53,15 @@ describe('recentUpiChange', () => {
     expect(recentUpiChange(hours(49), now)).toBeUndefined();
     expect(recentUpiChange(undefined, now)).toBeUndefined();
     expect(recentUpiChange(now + 60_000, now)).toBeUndefined();
+  });
+});
+
+describe('opening a UPI app', () => {
+  it('opens each app by package with no payee or amount', () => {
+    for (const app of UPI_APPS) {
+      const link = openUpiAppLink(app);
+      expect(link).toBe(`intent://#Intent;scheme=${app.scheme};package=${app.pkg};end`);
+      expect(link).not.toMatch(/[?&](pa|am)=|:\/\/pay/);
+    }
   });
 });
