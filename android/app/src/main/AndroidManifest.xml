@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Which UPI apps are installed: only apps that open upi:// links, not every app -->
+    <!-- Which UPI apps are installed: only apps that open upi:// links, not every app.
+         UPI apps register upi://pay, and Android only shows an app whose filter
+         matches, so the host has to be here (scheme alone matched nothing on a real phone). -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="upi" android:host="pay" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="upi" />
