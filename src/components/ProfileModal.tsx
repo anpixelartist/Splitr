@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Pencil, Check, Trash2, Plus, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera, ChevronRight, ArrowLeft, IndianRupee, Palette, Users, Fingerprint, ShieldCheck, Eraser } from 'lucide-react';
+import { X, Pencil, Check, Trash2, Plus, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera, ChevronRight, ArrowLeft, IndianRupee, Palette, Users, Fingerprint, ShieldCheck, Eraser, Sparkles } from 'lucide-react';
 import { shrinkPhoto } from '../lib/avatar';
 import { APP_LOCK_CHANGED, canLock, disableLock, enableLock, lockFor, unlock } from '../lib/appLock';
 import { useAuth } from '../context/AuthContext';
@@ -7,6 +7,7 @@ import { useToast } from '../context/ToastContext';
 import { getThemePref, setThemePref, type ThemePref } from '../lib/theme';
 import { maskUpiId, normaliseUpiId } from '../lib/upi';
 import { clearMemory } from '../lib/placeStore';
+import { IMPROVE_POLICY_URL, readImproveConsent, setImproveConsent } from '../lib/consent';
 
 const THEME_OPTIONS = [
   { value: 'system', label: 'System', Icon: Monitor },
@@ -19,9 +20,10 @@ interface Props {
 }
 
 // The profile is a short list; each row opens its own page in the sheet
-type View = 'main' | 'upi' | 'appearance' | 'contacts' | 'signin';
+type View = 'main' | 'upi' | 'appearance' | 'contacts' | 'signin' | 'improve';
 const TITLES: Record<View, string> = {
   main: 'Profile', upi: 'Your UPI ID', appearance: 'Appearance', contacts: 'Contacts', signin: 'Sign in with Google',
+  improve: 'Help improve suggestions',
 };
 
 /** One tappable row in a grouped list */
@@ -117,6 +119,30 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
   };
 
   // Contacts
+  // "Help improve suggestions": off until the person says yes (lib/consent.ts)
+  const [improveOn, setImproveOn] = useState<boolean | null>(null);
+  const [improveBusy, setImproveBusy] = useState(false);
+  useEffect(() => {
+    if (!user || isLocalOnly) return;
+    let live = true;
+    readImproveConsent(user.uid).then(on => { if (live) setImproveOn(on); }, () => { if (live) setImproveOn(false); });
+    return () => { live = false; };
+  }, [user, isLocalOnly]);
+  const chooseImprove = async (on: boolean) => {
+    if (!user) return;
+    setImproveBusy(true);
+    try {
+      await setImproveConsent(user.uid, on);
+      setImproveOn(on);
+      showToast(on ? 'Thanks! You can turn this off at any time.' : 'Turned off. Your data won’t be used to improve suggestions.');
+      setView('main');
+    } catch {
+      showToast('Couldn’t save that. Check your connection and try again.');
+    } finally {
+      setImproveBusy(false);
+    }
+  };
+
   const clearNames = async () => {
     if (!user || !window.confirm('Clear the names and labels Splitr remembers for you? Your expenses are not changed.')) return;
     try {
@@ -321,6 +347,14 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
                 {!isLocalOnly && user && (
                   <Row icon={<Eraser className="w-4 h-4" />} label="Clear name & label memory" action onClick={() => void clearNames()} />
                 )}
+                {!isLocalOnly && user && (
+                  <Row
+                    icon={<Sparkles className="w-4 h-4" />}
+                    label="Help improve suggestions"
+                    value={improveOn === null ? undefined : improveOn ? 'On' : 'Off'}
+                    onClick={() => setView('improve')}
+                  />
+                )}
                 <Row
                   icon={<Users className="w-4 h-4" />}
                   label="Contacts"
@@ -369,6 +403,65 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
                   {label}
                 </button>
               ))}
+            </div>
+          </section>
+          )}
+
+          {/* ── Opt-in notice for improving suggestions (privacy policy, "Improving suggestions") ── */}
+          {view === 'improve' && !isLocalOnly && user && (
+          <section className="space-y-4 text-sm text-gray-600">
+            <p className="text-gray-900">
+              Splitr suggests a label and a name when you add an expense. With your permission, we use the labels and names you
+              choose to make those suggestions better for everyone. It’s off unless you turn it on.
+            </p>
+            <div className="space-y-1.5">
+              <p className="font-semibold text-gray-900">What we’d use</p>
+              <ul className="list-disc pl-5 space-y-1">
+                <li>The names and labels of expenses <em>you</em> add, and whether you picked the label or kept our suggestion</li>
+                <li>The amount rounded to a range (such as ₹100–500), and the time of day</li>
+                <li>Which UPI app a receipt came from</li>
+              </ul>
+            </div>
+            <div className="space-y-1.5">
+              <p className="font-semibold text-gray-900">What we never use</p>
+              <ul className="list-disc pl-5 space-y-1">
+                <li>Your name, email or account, people’s names (removed from expense names), group names or members</li>
+                <li>UPI IDs, transaction references, bank details or receipt images</li>
+              </ul>
+            </div>
+            <div className="space-y-1.5">
+              <p className="font-semibold text-gray-900">Our promise</p>
+              <p>
+                We use this only to improve Splitr’s suggestions. Never for ads, never sold or shared with anyone, never to make
+                decisions about you. If we ever want to use it for anything else, we’ll ask you again first.
+              </p>
+            </div>
+            <p>
+              You can turn it off here at any time; we then stop using your data and delete it from our training copy within 30 days.
+              Splitr works the same either way. We haven’t started collecting yet: if you say yes now, nothing is copied until we do,
+              and we’ll update the policy first.
+            </p>
+            <a href={IMPROVE_POLICY_URL} target="_blank" rel="noopener noreferrer" className="inline-block text-blue-600 font-medium">
+              Read the full details in our privacy policy
+            </a>
+            <div className="flex gap-3 pt-1">
+              {improveOn ? (
+                <button type="button" disabled={improveBusy} onClick={() => void chooseImprove(false)}
+                  className="flex-1 py-3 rounded-2xl font-semibold bg-gray-100 text-gray-900 disabled:opacity-50">
+                  Turn off
+                </button>
+              ) : (
+                <>
+                  <button type="button" disabled={improveBusy} onClick={() => setView('main')}
+                    className="flex-1 py-3 rounded-2xl font-semibold bg-gray-100 text-gray-900 disabled:opacity-50">
+                    Not now
+                  </button>
+                  <button type="button" disabled={improveBusy} onClick={() => void chooseImprove(true)}
+                    className="flex-1 py-3 rounded-2xl font-semibold bg-blue-600 text-white disabled:opacity-50">
+                    I agree, turn on
+                  </button>
+                </>
+              )}
             </div>
           </section>
           )}
