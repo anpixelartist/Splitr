@@ -13,6 +13,7 @@ import { calculateBalances, isSettled, validateExpense } from '../lib/settlement
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
 import { initialStatus } from '../lib/payments';
 import { ledger } from '../lib/ledger';
+import { ListenRetry } from '../lib/listenRetry';
 import { isReceiptKey, newReceiptKey } from '../lib/receipts/key';
 import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
 import { readGroup, MAX_ACTIVITY_STEP } from '../lib/activity';
@@ -261,11 +262,11 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // instead of leaving Home empty until a restart. groupsFromServer says the
   // server has answered for this account (AccountSwitchScene waits for it).
   const [groupsFromServer, setGroupsFromServer] = useState(false);
+  // Bumped to listen again: always a new value, so React never skips it
   const [groupsRetry, setGroupsRetry] = useState(0);
-  const groupsUidRef = useRef<string | null>(null);
+  const groupsListenRetry = useRef(new ListenRetry());
   useEffect(() => {
-    const attempt = groupsUidRef.current === uid ? groupsRetry : 0;
-    groupsUidRef.current = uid ?? null;
+    const attempt = groupsListenRetry.current.attemptFor(uid ?? null);
     // Always reset on account change so one user never sees another's groups
     if (!uid) {
       setGroups([]);
@@ -319,8 +320,9 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       (err) => {
         console.error('[Splitr] groups listener failed', err);
-        if (attempt < 5) retryTimer = setTimeout(() => setGroupsRetry(attempt + 1), 1000 * 2 ** attempt);
-        else stopWaiting();
+        const delay = groupsListenRetry.current.failed();
+        if (delay === null) stopWaiting();
+        else retryTimer = setTimeout(() => setGroupsRetry(n => n + 1), delay);
       },
     );
     return () => {
