@@ -1,6 +1,6 @@
 // GET /api/summary?range=today|7d|30d|90d&site=all|web|app|android
 
-import { aggregateSelects, DIMS } from './aggregate';
+import { aggregateSelect, DIMS } from './aggregate';
 import { utcDay } from './visitor';
 
 const DAY = 86_400_000;
@@ -25,7 +25,7 @@ const D = `WITH d AS (
   SELECT day, site, event, dim, key, n, visitors FROM daily
     WHERE day BETWEEN ?1 AND ?2 AND (?3 = 'all' OR site = ?3)
   UNION ALL
-  ${aggregateSelects(`day BETWEEN ?1 AND ?2 AND (?3 = 'all' OR site = ?3) AND day NOT IN (SELECT day FROM rolled)`).join('\n  UNION ALL\n  ')}
+  ${aggregateSelect(`e.day BETWEEN ?1 AND ?2 AND (?3 = 'all' OR e.site = ?3) AND e.day NOT IN (SELECT day FROM rolled)`)}
 )`;
 
 interface TotalRow { event: string; n: number; v: number }
