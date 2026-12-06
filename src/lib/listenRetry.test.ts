@@ -16,6 +16,15 @@ describe('ListenRetry', () => {
     expect(r.attemptFor('a')).toBe(1);
   });
 
+  it('starts the backoff again after a good answer, so errors never add up over a long session', () => {
+    const r = new ListenRetry();
+    r.attemptFor('a');
+    for (let day = 0; day < 10; day++) {
+      expect(r.failed()).toBe(1000); // an occasional error
+      r.succeeded();                 // then the listen works again
+    }
+  });
+
   it('starts again for a new account, even after the old one failed', () => {
     // Account A's listen fails once, then the person switches to B, whose
     // first listen is refused while Firestore catches up: B must retry

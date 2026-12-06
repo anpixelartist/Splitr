@@ -6,7 +6,8 @@
 // must change on every retry (n => n + 1): reusing an attempt number as the
 // state could hand React the same value as before, which it ignores, so the
 // retry would never happen. The attempt count lives here instead, and starts
-// again at 0 for each account.
+// again at 0 for each account and after every good answer, so occasional
+// errors over a long session never add up to giving up.
 
 export const MAX_LISTEN_RETRIES = 5;
 
@@ -21,6 +22,11 @@ export class ListenRetry {
       this.attempt = 0;
     }
     return this.attempt;
+  }
+
+  /** A good answer: the next failure backs off from the start again */
+  succeeded(): void {
+    this.attempt = 0;
   }
 
   /** After a failure: wait this long, then listen again; null = stop trying */
