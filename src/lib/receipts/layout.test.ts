@@ -76,6 +76,45 @@ describe('rupeeAmounts: a ₹ needs proof', () => {
   });
 });
 
+/** A ₹ that a confident reader turned into a look-alike: sure, but less sure than the digits */
+function sureMisread(lookalike: string, digits: string, x: number, y: number, h: number): OcrLine {
+  const w = word(lookalike + digits, x, y, h, 0.99);
+  w.symbols[0].conf = 0.92;
+  return { text: w.text, box: w.box, words: [w] };
+}
+
+describe('rupeeAmounts: a confident reader (Tesseract)', () => {
+  const body = () => [line('Paid to Some Shop', 80, 600), line('Date and time', 80, 700), line('Reference number', 80, 800)];
+
+  it('takes a headline whose first character is a look-alike less sure than the digits', () => {
+    expect(rupeeAmounts(page(sureMisread('3', '448', 300, 200, 90), ...body()))).toEqual(['448']);
+    expect(rupeeAmounts(page(sureMisread('X', '70', 300, 200, 90), ...body()))).toEqual(['70']);
+  });
+
+  it('does not take the same shape in ordinary text', () => {
+    expect(rupeeAmounts(page(sureMisread('3', '448', 300, 200, 40), ...body()))).toEqual([]);
+  });
+
+  it('takes ordinary-size text when two words elsewhere say the same', () => {
+    expect(rupeeAmounts(page(sureMisread('¥', '198', 800, 300, 40), sureMisread('3', '198', 800, 900, 40), ...body()))).toEqual(['198', '198']);
+  });
+
+  it('does not take two that disagree', () => {
+    expect(amountFromLayout(page(sureMisread('3', '198', 800, 300, 90), sureMisread('3', '189', 800, 900, 90), ...body()))).toBeUndefined();
+  });
+
+  it('never makes a year into money (2026 → 26)', () => {
+    expect(rupeeAmounts(page(sureMisread('2', '026', 300, 200, 90), ...body()))).toEqual([]);
+  });
+
+  it('leaves a merged ₹ and digit to its own rule', () => {
+    const merged = mergedRupee('29.00', 300, 500);
+    merged.words[0].symbols[0].conf = 0.9;
+    for (const s of merged.words[0].symbols.slice(1)) s.conf = 0.99;
+    expect(rupeeAmounts(page(merged, ...body()))).toEqual(['29']);
+  });
+});
+
 describe('tidyPayeeLine', () => {
   it('drops an avatar in front and an amount behind', () => {
     expect(tidyPayeeLine('mA MORNING STAR 155')).toBe('MORNING STAR');
@@ -147,6 +186,16 @@ describe('upiIdFromLayout', () => {
     expect(upiIdFromLayout(page(line('From: ME', 100, 600), line('xxxxxx7712@example', 100, 650)))).toBeUndefined();
     expect(upiIdFromLayout(page(line('To: MEENA', 100, 300), line('meena@example', 100, 350), line('From: ME', 100, 600), line('me@example', 100, 650))))
       .toBe('meena@example');
+  });
+});
+
+describe('upiIdFromLayout: doubted words', () => {
+  it('leaves out an ID whose @ word the reader doubts', () => {
+    const l = line('ooxxxx2030@ybl', 100, 300);
+    l.words[0].conf = 0.02;
+    expect(upiIdFromLayout(page(l))).toBeUndefined();
+    l.words[0].conf = 0.8;
+    expect(upiIdFromLayout(page(l))).toBeDefined();
   });
 });
 
