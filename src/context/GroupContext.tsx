@@ -3,7 +3,7 @@ import { db, isFirebaseConfigured } from '../firebase/config';
 import {
   collection, query, where, onSnapshot, doc, getDoc, getDocs,
   setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp, increment, Timestamp,
-  type DocumentReference,
+  type DocumentReference, type QuerySnapshot,
 } from 'firebase/firestore';
 import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus } from '../types';
 import { useAuth } from './AuthContext';
@@ -134,6 +134,8 @@ interface GroupContextType {
   expenses: Expense[];
   settlementRecords: SettlementRecord[];
   loading: boolean;
+  /** The server has answered for this account's groups (not just the local cache) */
+  groupsFromServer: boolean;
   isAdmin: boolean;
   isMember: boolean;
   createGroup: (name: string, participants?: { id: string; name: string }[], currency?: string) => Promise<string>;
@@ -170,7 +172,7 @@ interface GroupContextType {
 
 const GroupContext = createContext<GroupContextType>({
   groups: [], currentGroup: null, currentGroupStatus: 'idle', setCurrentGroupId: () => {},
-  expenses: [], settlementRecords: [], loading: true, isAdmin: false, isMember: false,
+  expenses: [], settlementRecords: [], loading: true, groupsFromServer: false, isAdmin: false, isMember: false,
   payIds: {},
   payIdChangedAt: {},
   createGroup: async () => '',
@@ -250,43 +252,71 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // ── Listen for user's groups ──────────────────────────────────────────────
+  // Loading lasts until the server has answered for this account (or we're
+  // offline): on a phone that never saw this account, the local cache answers
+  // first with nothing, which isn't "no groups". Right after switching
+  // accounts the first request can be refused while Firestore catches up with
+  // the new sign-in, so a failed listen is retried (1 s, 2 s, 4 s…).
+  const [groupsFromServer, setGroupsFromServer] = useState(false);
+  const [groupsRetry, setGroupsRetry] = useState(0);
+  const groupsUidRef = useRef<string | null>(null);
   useEffect(() => {
+    const attempt = groupsUidRef.current === uid ? groupsRetry : 0;
+    groupsUidRef.current = uid ?? null;
     // Always reset on account change so one user never sees another's groups
     if (!uid) {
       setGroups([]);
       groupsRef.current = [];
       setLoading(false);
+      setGroupsFromServer(false);
       return;
     }
 
-    const saved = lsGet<Group>(groupsLsKey(uid));
-    setGroups(saved);
-    groupsRef.current = saved;
-    setLoading(saved.length === 0 && isFirebaseConfigured);
+    if (attempt === 0) {
+      const saved = lsGet<Group>(groupsLsKey(uid));
+      setGroups(saved);
+      groupsRef.current = saved;
+      setLoading(saved.length === 0 && isFirebaseConfigured);
+      setGroupsFromServer(false);
+    }
 
     if (!isFirebaseConfigured) return;
 
+    const apply = (snapshot: QuerySnapshot) => {
+      const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
+      setGroups(data);
+      groupsRef.current = data;
+      lsSave(groupsLsKey(uid), data);
+    };
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    // Never wait forever (a slow or captive network)
+    const giveUp = setTimeout(() => setLoading(false), 15_000);
     const q = query(collection(db, 'groups'), where('members', 'array-contains', uid));
     const unsub = onSnapshot(
       q,
+      { includeMetadataChanges: true },
       (snapshot) => {
-        // An empty answer from the local cache on first load just means "not
-        // synced yet" — keep the localStorage seed. Anything else is the truth,
-        // including an empty list from the server (all groups left/deleted).
-        if (snapshot.empty && snapshot.metadata.fromCache) { setLoading(false); return; }
-        const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
-        setGroups(data);
-        groupsRef.current = data;
-        lsSave(groupsLsKey(uid), data);
+        if (snapshot.metadata.fromCache) {
+          // The cache answers first: show what it has. Empty just means "not
+          // synced yet", unless we're offline, when it's all there is.
+          if (!snapshot.empty) { apply(snapshot); setLoading(false); }
+          if (!navigator.onLine) setLoading(false);
+          return;
+        }
+        // The server's answer is the truth, an empty list included
+        apply(snapshot);
         setLoading(false);
+        setGroupsFromServer(true);
+        clearTimeout(giveUp);
       },
       (err) => {
         console.error('[Splitr] groups listener failed', err);
-        setLoading(false);
+        if (attempt < 5) retryTimer = setTimeout(() => setGroupsRetry(attempt + 1), 1000 * 2 ** attempt);
+        else setLoading(false);
       },
     );
-    return unsub;
-  }, [uid]);
+    return () => { clearTimeout(retryTimer); clearTimeout(giveUp); unsub(); };
+  }, [uid, groupsRetry]);
 
   // ── Listen for the current group doc ──────────────────────────────────────
   useEffect(() => {
@@ -925,7 +955,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <GroupContext.Provider value={{
       groups, currentGroup, currentGroupStatus, setCurrentGroupId,
       expenses: resolved.expenses, settlementRecords: resolved.settlements,
-      loading, isAdmin, isMember,
+      loading, groupsFromServer, isAdmin, isMember,
       createGroup, joinGroup, claimParticipant, unlinkClaim, receiptKey,
       addExpense, updateExpense, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
       promoteToAdmin, demoteAdmin, deleteGroup, leaveGroup,

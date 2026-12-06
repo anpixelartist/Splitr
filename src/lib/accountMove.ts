@@ -29,12 +29,21 @@ export function mergeContacts(mine: Contact[], guest: Contact[]): Contact[] {
 
 export type MoveResult = { googleUid: string; moved: number; failed: string[] };
 
+/** What's happening, for the switching screen */
+export type MoveProgress =
+  | { type: 'groups'; names: string[] }
+  | { type: 'moving' | 'moved' | 'failed'; index: number };
+
 /**
  * Moves the guest's groups and contacts into the Google account behind
  * `credential`. `guestDb` is the app's Firestore, still signed in as the
  * guest. The app itself stays the guest until the caller switches.
  */
-export async function moveGuestInto(credential: AuthCredential, guest: { uid: string; name: string; db: Firestore }): Promise<MoveResult> {
+export async function moveGuestInto(
+  credential: AuthCredential,
+  guest: { uid: string; name: string; db: Firestore },
+  onProgress: (p: MoveProgress) => void = () => {},
+): Promise<MoveResult> {
   // A second, throwaway Firebase instance signed in as the Google account
   const { app, emulatorHost } = await import('../firebase/config');
   const second = initializeApp(app.options, `move-${Date.now()}`);
@@ -54,9 +63,11 @@ export async function moveGuestInto(credential: AuthCredential, guest: { uid: st
     const guestGroups = await getDocs(query(collection(guest.db, 'groups'), where('members', 'array-contains', guest.uid)));
     let moved = 0;
     const failed: string[] = [];
-    for (const snap of guestGroups.docs) {
+    onProgress({ type: 'groups', names: guestGroups.docs.map(d => String(d.data().name ?? d.id)) });
+    for (const [index, snap] of guestGroups.docs.entries()) {
       const gid = snap.id;
       const group = snap.data() as Group & { pendingMoves?: Record<string, string> };
+      onProgress({ type: 'moving', index });
       try {
         // 1. The Google account consents (joining first if it isn't a member)
         if (group.pendingMoves?.[guest.uid] !== googleUid) {
@@ -80,9 +91,11 @@ export async function moveGuestInto(credential: AuthCredential, guest: { uid: st
           new FieldPath('claims', guest.uid), googleUid,
           new FieldPath('pendingMoves', guest.uid), deleteField());
         moved++;
+        onProgress({ type: 'moved', index });
       } catch (err) {
         console.error(`[Splitr] couldn't move group ${gid}`, err);
         failed.push(group.name || gid);
+        onProgress({ type: 'failed', index });
       }
     }
 
