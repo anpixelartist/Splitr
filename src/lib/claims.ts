@@ -5,6 +5,8 @@ import { remapSplitConfig } from './splits';
 // they join. Expenses are immutable, so instead of rewriting them the group
 // keeps `claims: { participantId: uid }` and every read resolves through it.
 // One small write, applied everywhere at once, and an admin can undo it.
+// The same map also records a guest account that moved into a Google account
+// (lib/accountMove.ts): claims.{guest uid} = the Google uid.
 
 export type Claims = Record<string, string> | undefined;
 
@@ -21,10 +23,11 @@ export function applyClaims(
     expenses: expenses.map(e => ({
       ...e,
       paidBy: r(e.paidBy),
+      ...(e.createdBy ? { createdBy: r(e.createdBy) } : {}),
       splits: e.splits.map(s => ({ ...s, userId: r(s.userId) })),
       ...(e.split ? { split: remapSplitConfig(e.split, r) } : {}),
     })),
-    settlements: settlements.map(s => ({ ...s, from: r(s.from), to: r(s.to) })),
+    settlements: settlements.map(s => ({ ...s, from: r(s.from), to: r(s.to), ...(s.recordedBy ? { recordedBy: r(s.recordedBy) } : {}) })),
   };
 }
 

@@ -11,6 +11,7 @@ import { isStoredPhoto, smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { doc, setDoc, getDoc, deleteField, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { lockFor, unlock } from '../lib/appLock';
+import { moveGuestInto } from '../lib/accountMove';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
 import { useLoadingScreen } from '../components/LoadingScreen';
@@ -214,16 +215,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // The Google account already uses Splitr, so the guest can't simply become
+  // it: move the guest's groups and contacts into it first (lib/accountMove.ts),
+  // then switch. If any group couldn't be moved, stay the guest so nothing is
+  // left behind, and say so; trying again picks up where it stopped.
+  const [moving, setMoving] = useState(false);
+  useLoadingScreen(moving, 'Moving your groups to your Google account');
   const handleLinkConflict = async (err: unknown) => {
     const credential = GoogleAuthProvider.credentialFromError(err as AuthError);
-    if (!credential) throw err;
+    if (!credential) throw new Error('Google sign-in didn’t finish. Please try again.');
+    const guest = auth.currentUser;
     const ok = window.confirm(
-      'This Google account is already used with Splitr, so your guest data can\'t be moved into it.\n\n' +
-      'If you switch, the groups, expenses and contacts you made as a guest on this device will no longer be ' +
-      'reachable from here. Groups shared with friends still exist, and you can rejoin them with their codes.\n\n' +
-      'Switch to the Google account anyway?',
+      'This Google account already uses Splitr.\n\n' +
+      'Your groups, expenses, payments and contacts from this guest account will be moved into it, ' +
+      'so everything is in one place.\n\nContinue?',
     );
     if (!ok) return;
+    if (guest?.isAnonymous) {
+      setMoving(true);
+      try {
+        const result = await moveGuestInto(credential, { uid: guest.uid, name: userNameRef.current, db });
+        if (result.failed.length > 0) {
+          setAuthError(
+            `${result.failed.length === 1 ? `“${result.failed[0]}” couldn’t` : `${result.failed.length} groups couldn’t`} be moved yet, ` +
+            'so you’re still a guest and nothing was left behind. Check your connection and sign in with Google again.',
+          );
+          return;
+        }
+      } catch (moveErr) {
+        console.error('[Splitr] moving guest data failed', moveErr);
+        setAuthError('Your guest groups couldn’t be moved, so you’re still a guest. Check your connection and sign in with Google again.');
+        return;
+      } finally {
+        setMoving(false);
+      }
+    }
     await signInWithCredential(auth, credential);
   };
 
