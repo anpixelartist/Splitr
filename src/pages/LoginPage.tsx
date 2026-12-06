@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Wallet, ArrowRight, UserPlus } from 'lucide-react';
+import { ArrowRight, UserPlus } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
+import { AppMark } from '../components/AppMark';
 import { useAuth } from '../context/AuthContext';
 
 export const LoginPage: React.FC = () => {
@@ -50,7 +51,7 @@ export const LoginPage: React.FC = () => {
         {/* Logo */}
         <div className="anim-fade-in-up flex flex-col items-center mb-10">
           <div className="w-20 h-20 rounded-[1.4rem] bg-gradient-to-b from-[#2E8BFF] to-blue-600 flex items-center justify-center shadow-xl shadow-blue-600/30 mb-5">
-            <Wallet className="w-10 h-10 text-white" />
+            <AppMark className="w-full h-full" />
           </div>
           <h1 className="text-[2.5rem] font-bold text-gray-900 tracking-tight">Splitr</h1>
           <p className="text-gray-500 mt-1 text-center text-[1.0625rem]">Split group expenses fairly,<br />settle up instantly.</p>

@@ -1,0 +1,3 @@
+# Copy to splitr.properties (git ignores it) and set your Splitr site's host:
+# the address the app opens, without https://
+host=splitr-yourname.web.app

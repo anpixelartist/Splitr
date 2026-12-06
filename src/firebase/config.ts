@@ -54,12 +54,13 @@ const db = initializeFirestore(app, {
     : memoryLocalCache(),
 });
 
-if (useEmulators) {
-  // Same host the page came from, so a phone on the LAN (`npm run dev -- --host`)
-  // reaches the emulators on the dev machine too.
-  const host = window.location.hostname || '127.0.0.1';
-  connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
-  connectFirestoreEmulator(db, host, 8080);
+// Same host the page came from, so a phone on the LAN (`npm run dev -- --host`)
+// reaches the emulators on the dev machine too. Null against the real project.
+export const emulatorHost = useEmulators ? (window.location.hostname || '127.0.0.1') : null;
+
+if (emulatorHost) {
+  connectAuthEmulator(auth, `http://${emulatorHost}:9099`, { disableWarnings: true });
+  connectFirestoreEmulator(db, emulatorHost, 8080);
 }
 
 export { app, auth, db };

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Receipt, Search, X } from 'lucide-react';
-import type { Expense } from '../types';
+import type { CustomLabel, Expense } from '../types';
 import { groupForFeed, dayLabel } from '../lib/expenseFeed';
 import { matchesSearch } from '../lib/activity';
 import { ExpenseRow } from './ExpenseRow';
@@ -11,6 +11,8 @@ const SEARCH_FROM = 8; // the search field appears once a group has this many
 
 type Props = {
   expenses: Expense[]; // newest first
+  /** The group's custom labels by id */
+  labels?: ReadonlyMap<string, CustomLabel>;
   uid: string | undefined;
   nameOf: (id: string) => string;
   money: (n: number) => string;
@@ -28,7 +30,7 @@ const ROW_SPRING = { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 } as
 const FLASH = 'rgb(10 132 255 / 0.16)';
 const NO_FLASH = 'rgb(10 132 255 / 0)';
 
-export const ExpenseFeed: React.FC<Props> = ({ expenses, uid, nameOf, money, isSettled, notCounted, canDelete, onOpen, onActions }) => {
+export const ExpenseFeed: React.FC<Props> = ({ expenses, labels, uid, nameOf, money, isSettled, notCounted, canDelete, onOpen, onActions }) => {
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
   // "Today" moves on at midnight, also in an app left open for days
@@ -135,6 +137,7 @@ export const ExpenseFeed: React.FC<Props> = ({ expenses, uid, nameOf, money, isS
                     >
                       <ExpenseRow
                         expense={e}
+                        labels={labels}
                         uid={uid}
                         payerName={nameOf(e.paidBy)}
                         money={money}

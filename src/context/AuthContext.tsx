@@ -2,14 +2,16 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import {
   onAuthStateChanged, signInAnonymously,
   signInWithPopup, signInWithRedirect, signInWithCredential,
-  linkWithPopup, linkWithRedirect, getRedirectResult,
+  linkWithPopup, linkWithRedirect, getRedirectResult, reauthenticateWithPopup,
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   type User, type AuthError,
 } from 'firebase/auth';
 import { isStoredPhoto, smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
-import { doc, setDoc, getDoc, deleteField } from 'firebase/firestore';
+import { doc, setDoc, getDoc, deleteField, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { lockFor, unlock } from '../lib/appLock';
+import { moveGuestInto, type MoveProgress } from '../lib/accountMove';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
 import { useLoadingScreen } from '../components/LoadingScreen';
@@ -44,13 +46,39 @@ interface AuthContextType {
   removeContact: (id: string) => Promise<void>;
   /** My UPI ID for Pay & split: '' for none, null until the profile has loaded */
   upiId: string | null;
-  /** Save a normalised UPI ID, or '' to remove it */
-  updateUpiId: (upiId: string) => void;
+  /** When it last changed (server time); groups' copies must carry the same */
+  upiIdChangedAt: Timestamp | null;
+  /**
+   * Save a normalised UPI ID, or '' to remove it. Adding or changing one asks
+   * for the screen lock (if App lock is on) and a fresh Google sign-in; throws
+   * an Error with a message for the person when it wasn't saved.
+   */
+  updateUpiId: (upiId: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  /** Moving a guest into an existing Google account, while it happens */
+  accountSwitch: AccountSwitch | null;
+  /** The person's answer to "bring your guest groups along?" */
+  answerAccountSwitch: (ok: boolean) => void;
+  /** The Google account has loaded: show "All set", then finish */
+  endAccountSwitch: () => void;
   signOut: () => Promise<void>;
   continueOffline: () => Promise<void>;
   authError: string | null;
   clearAuthError: () => void;
+}
+
+/** Signing in as a Google account that already uses Splitr, step by step (AccountSwitchScene) */
+export type SwitchGroup = { name: string; state: 'waiting' | 'moving' | 'moved' | 'failed' };
+export interface AccountSwitch {
+  phase: 'confirm' | 'moving' | 'loading' | 'done';
+  guestName: string;
+  google: { name: string; email?: string; photo?: string | null };
+  groups: SwitchGroup[];
+}
+
+function withProgress(s: AccountSwitch, p: MoveProgress): AccountSwitch {
+  if (p.type === 'groups') return { ...s, groups: p.names.map(name => ({ name, state: 'waiting' })) };
+  return { ...s, groups: s.groups.map((g, i) => (i === p.index ? { ...g, state: p.type } : g)) };
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -60,8 +88,9 @@ const AuthContext = createContext<AuthContextType>({
   addContact: async () => ({ id: '', name: '' }),
   updateContact: async () => {},
   removeContact: async () => {},
-  upiId: null, updateUpiId: () => {},
+  upiId: null, upiIdChangedAt: null, updateUpiId: async () => {},
   signInWithGoogle: async () => {},
+  accountSwitch: null, answerAccountSwitch: () => {}, endAccountSwitch: () => {},
   signOut: async () => {},
   continueOffline: async () => {},
   authError: null,
@@ -141,6 +170,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => { userNameRef.current = userName; }, [userName]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [upiId, setUpiId] = useState<string | null>(null);
+  const [upiIdChangedAt, setUpiIdChangedAt] = useState<Timestamp | null>(null);
   const [ownPhoto, setOwnPhoto] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   // Linking mutates the same User object in place, so bump this to re-render.
@@ -162,6 +192,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUserName(snap.data().name || u.displayName || 'You');
         setContacts(snap.data().contacts || lsGetContacts(u.uid));
         setUpiId(typeof snap.data().upiId === 'string' ? snap.data().upiId : '');
+        setUpiIdChangedAt(snap.data().upiIdChangedAt instanceof Timestamp ? snap.data().upiIdChangedAt : null);
         const photo = isStoredPhoto(snap.data().photo) ? snap.data().photo as string : null;
         setOwnPhoto(photo);
         lsSetPhoto(u.uid, photo);
@@ -205,18 +236,75 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // The Google account already uses Splitr, so the guest can't simply become
+  // it: move the guest's groups and contacts into it first (lib/accountMove.ts),
+  // then switch. If any group couldn't be moved, stay the guest so nothing is
+  // left behind, and say so; trying again picks up where it stopped.
+  // AccountSwitchScene shows each step: the question, groups moving across,
+  // then the account opening.
+  const [accountSwitch, setAccountSwitch] = useState<AccountSwitch | null>(null);
+  const answerRef = useRef<((ok: boolean) => void) | null>(null);
+  const answerAccountSwitch = (ok: boolean) => { answerRef.current?.(ok); answerRef.current = null; };
+  const endAccountSwitch = () => {
+    setAccountSwitch(s => (s && s.phase !== 'done' ? { ...s, phase: 'done' } : s));
+    setTimeout(() => setAccountSwitch(null), 1700); // let "All set" play
+  };
   const handleLinkConflict = async (err: unknown) => {
     const credential = GoogleAuthProvider.credentialFromError(err as AuthError);
-    if (!credential) throw err;
-    const ok = window.confirm(
-      'This Google account is already used with Splitr, so your guest data can\'t be moved into it.\n\n' +
-      'If you switch, the groups, expenses and contacts you made as a guest on this device will no longer be ' +
-      'reachable from here. Groups shared with friends still exist, and you can rejoin them with their codes.\n\n' +
-      'Switch to the Google account anyway?',
-    );
-    if (!ok) return;
-    await signInWithCredential(auth, credential);
+    if (!credential) throw new Error('Google sign-in didn’t finish. Please try again.');
+    const guest = auth.currentUser;
+    // Who the Google account is, as Google sent it back
+    const t = ((err as AuthError).customData as { _tokenResponse?: Record<string, unknown> } | undefined)?._tokenResponse ?? {};
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+    setAccountSwitch({
+      phase: 'confirm',
+      guestName: userNameRef.current || 'Guest',
+      google: {
+        name: text(t.displayName) ?? text(t.fullName) ?? text(t.email) ?? 'Your Google account',
+        email: text(t.email),
+        photo: smallPhotoUrl(text(t.photoUrl)),
+      },
+      groups: [],
+    });
+    const ok = await new Promise<boolean>(resolve => { answerRef.current = resolve; });
+    if (!ok) { setAccountSwitch(null); return; }
+    setAccountSwitch(s => s && { ...s, phase: 'moving' });
+    if (guest?.isAnonymous) {
+      try {
+        const result = await moveGuestInto(credential, { uid: guest.uid, name: userNameRef.current, db },
+          p => setAccountSwitch(s => s && withProgress(s, p)));
+        if (result.failed.length > 0) {
+          setAccountSwitch(null);
+          setAuthError(
+            `${result.failed.length === 1 ? `“${result.failed[0]}” couldn’t` : `${result.failed.length} groups couldn’t`} be moved yet, ` +
+            'so you’re still a guest and nothing was left behind. Check your connection and sign in with Google again.',
+          );
+          return;
+        }
+      } catch (moveErr) {
+        console.error('[Splitr] moving guest data failed', moveErr);
+        setAccountSwitch(null);
+        setAuthError('Your guest groups couldn’t be moved, so you’re still a guest. Check your connection and sign in with Google again.');
+        return;
+      }
+    }
+    try {
+      await signInWithCredential(auth, credential);
+    } catch (signInErr) {
+      setAccountSwitch(null);
+      throw signInErr;
+    }
+    // AccountSwitchScene ends it once the account's groups have loaded
+    setAccountSwitch(s => s && { ...s, phase: 'loading' });
   };
+
+  // Development only (removed from production builds): lets an emulator test
+  // replay a Google sign-in conflict, which the Auth emulator can't produce
+  // with a usable credential
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __splitrDev?: object }).__splitrDev = { handleLinkConflict };
+  });
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -391,11 +479,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useLoadingScreen(loading, 'Opening Splitr');
 
+  // A Google sign-in in the last few minutes, as firestore.rules require for
+  // a UPI ID change (they allow 5; asking at 4 leaves time to save)
+  const confirmIdentity = async () => {
+    const current = auth.currentUser;
+    if (!current || current.isAnonymous) throw new Error('Sign in with Google to receive payments with a UPI ID.');
+    const { authTime } = await current.getIdTokenResult();
+    if (Date.now() - Date.parse(authTime) < 4 * 60_000) return;
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account', ...(current.email ? { login_hint: current.email } : {}) });
+    try {
+      await reauthenticateWithPopup(current, provider);
+    } catch (err) {
+      const code = (err as AuthError)?.code;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Sign-in was closed, so your UPI ID wasn’t changed.');
+      }
+      if (code === 'auth/user-mismatch') throw new Error('That was a different Google account. Choose the one you use for Splitr.');
+      if (code === 'auth/popup-blocked') throw new Error('Your browser blocked the sign-in window. Allow pop-ups for Splitr and try again.');
+      throw new Error(describeAuthError(err));
+    }
+    await current.getIdToken(true);
+  };
+
   // Kept in my own (private) profile; GroupContext shares it with each group I'm in
-  const updateUpiId = (next: string) => {
+  const updateUpiId = async (next: string) => {
     if (!user || user.uid === MOCK_UID) return;
+    const ref = doc(db, 'users', user.uid);
+    if (!next) {
+      // Removing can't send money anywhere: no extra checks
+      await setDoc(ref, { upiId: deleteField(), upiIdChangedAt: deleteField() }, { merge: true });
+      setUpiId('');
+      setUpiIdChangedAt(null);
+      return;
+    }
+    if (lockFor(user.uid) && !(await unlock(user.uid))) {
+      throw new Error('Your screen lock wasn’t confirmed, so your UPI ID wasn’t changed.');
+    }
+    await confirmIdentity();
+    try {
+      await setDoc(ref, { upiId: next, upiIdChangedAt: serverTimestamp() }, { merge: true });
+    } catch {
+      throw new Error('Your UPI ID couldn’t be saved. Check your connection and try again.');
+    }
+    // The server's time, which each group's copy must carry
+    const saved = (await getDoc(ref)).data();
     setUpiId(next);
-    setDoc(doc(db, 'users', user.uid), { upiId: next || deleteField() }, { merge: true }).catch(() => {});
+    setUpiIdChangedAt(saved?.upiIdChangedAt instanceof Timestamp ? saved.upiIdChangedAt : null);
   };
 
   // Kept in my own (private) profile only: groups never see it
@@ -412,8 +542,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user, loading, isGoogleUser, photoURL, hasOwnPhoto: ownPhoto !== null, updatePhoto, isLocalOnly: !isFirebaseConfigured,
       updateUserName, userName, hasDefaultName: !!user && isDefaultName(userName),
       contacts, addContact, updateContact, removeContact,
-      upiId, updateUpiId,
+      upiId, upiIdChangedAt, updateUpiId,
       signInWithGoogle, signOut, continueOffline, authError,
+      accountSwitch, answerAccountSwitch, endAccountSwitch,
       clearAuthError: () => setAuthError(null),
     }}>
       {!loading && children}

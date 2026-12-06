@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { Expense } from '../../../src/types';
+import { EXPENSE_CATEGORIES, type Expense } from '../../../src/types';
+import { expenseCategory } from '../../../src/lib/expenseFeed';
 import { splitEqually, validateExpense } from '../../../src/lib/settlement';
 import { resolveId } from '../../../src/lib/claims';
 import { UserFacingError, currencyOf, digitsOf, moneyIn, peopleIn, pickGroup, pickPerson } from '../group';
@@ -28,6 +29,8 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
         .describe('Split equally between these people (names; "me" for the user). Leave out for everyone in the group.'),
       exact_shares: z.array(z.object({ person: z.string(), amount: z.number().nonnegative() })).optional()
         .describe('Set amounts per person instead of an equal split. They must add up to the total.'),
+      label: z.enum(EXPENSE_CATEGORIES).optional()
+        .describe('The expense\'s label, only if the user said or clearly implied it (e.g. "food", "transport"). Leave out otherwise: Splitr then guesses one from the description.'),
       allow_duplicate: z.boolean().optional()
         .describe('Only when the user confirms they really have a second, identical expense within 10 minutes.'),
     }),
@@ -90,6 +93,9 @@ export const registerAddExpense: RegisterTool = (server, { session }) => {
       amount,
       paidBy,
       splits,
+      // A label the user gave is 'picked'; otherwise the same keyword guess as the app's
+      category: args.label ?? expenseCategory(description),
+      categorySource: args.label ? 'picked' : 'guessed',
       createdBy: session.uid,
       createdAt: new Date(now).toISOString(),
     };

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Wallet, Plus, HardDrive, AlertTriangle, X, Search, Pin, PinOff, CheckCheck, ChevronRight, UserPlus } from 'lucide-react';
+import { Plus, HardDrive, AlertTriangle, X, Search, Pin, PinOff, CheckCheck, ChevronRight, UserPlus } from 'lucide-react';
+import { AppMark } from '../components/AppMark';
 import { useAuth } from '../context/AuthContext';
 import { useGroup } from '../context/GroupContext';
 import { usePrefs } from '../context/PrefsContext';
@@ -142,7 +143,7 @@ export const Home: React.FC = () => {
         <div className="flex items-center justify-between h-12">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-[0.55rem] bg-gradient-to-b from-[#2E8BFF] to-blue-600 flex items-center justify-center shadow-sm shadow-blue-600/30">
-              <Wallet className="w-[1.125rem] h-[1.125rem] text-white" aria-hidden="true" />
+              <AppMark className="w-full h-full" />
             </div>
             <h1 className="text-[1.75rem] font-bold tracking-tight text-gray-900">Splitr</h1>
           </div>
