@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "splitr-stats",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "preview_urls": false,
+  // Create once: `npx wrangler d1 create splitr-stats`, paste the id, then
+  // `npx wrangler d1 execute splitr-stats --remote --file schema.sql`
+  "d1_databases": [
+    { "binding": "DB", "database_name": "splitr-stats", "database_id": "3544cb34-fe4e-474e-a237-303e1b81137e" }
+  ],
+  // Nightly roll-up of yesterday's events (src/rollup.ts)
+  "triggers": { "crons": ["10 0 * * *"] },
+  // Per IP: events to /e and attempts at /login
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "vars": {
+    // Pages allowed to send events (exact origins, comma-separated)
+    "ORIGINS": "https://www.splitr.workers.dev,https://splitr-bills.web.app,https://splitr-bills.firebaseapp.com"
+  }
+  // Secrets (npx wrangler secret put <NAME>): DASH_PASSWORD, SESSION_KEY
+}

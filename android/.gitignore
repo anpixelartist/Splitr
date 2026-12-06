@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+# Your site's address and your signing key's details: never committed
+splitr.properties
+keystore.properties
+*.jks
+*.keystore

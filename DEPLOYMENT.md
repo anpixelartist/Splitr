@@ -101,6 +101,34 @@ One-time setup (about 10 minutes):
 
 Deploys show under the repo's **Actions** tab. To redeploy without a code change, open **Deploy → Run workflow**. If a missing setting would produce a broken build, the run stops and names the setting instead of deploying.
 
+**Keyless deploys (recommended, once the above works).** The key in `FIREBASE_SERVICE_ACCOUNT` never expires, so anyone who ever got it could deploy, including new security rules. With *Workload Identity Federation*, each deploy instead swaps GitHub's short-lived token (from this repo's `main` branch only) for Google credentials that last an hour, and no key is stored anywhere. The workflow switches over by itself once two variables are set. In [Cloud Shell](https://shell.cloud.google.com) (about 10 minutes):
+
+```bash
+PROJECT_ID=your-project-id          # the project's ID, not its number
+REPO=anpixelartist/Splitr
+SA=github-deploy@$PROJECT_ID.iam.gserviceaccount.com
+PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com --project=$PROJECT_ID
+gcloud iam workload-identity-pools create github --project=$PROJECT_ID --location=global --display-name=GitHub
+# Only this repo's main branch may sign in
+gcloud iam workload-identity-pools providers create-oidc splitr --project=$PROJECT_ID --location=global \
+  --workload-identity-pool=github --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping='google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref' \
+  --attribute-condition="assertion.repository=='$REPO' && assertion.ref=='refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding $SA --project=$PROJECT_ID --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+
+echo "GCP_WIF_PROVIDER=projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/splitr"
+echo "GCP_WIF_SERVICE_ACCOUNT=$SA"
+```
+
+Add the two printed values as repository **variables** (Settings → Secrets and variables → Actions → **Variables**) and run **Actions → Deploy → Run workflow**. When the log says *"Signed in without a key"*, finish up:
+- **delete the `FIREBASE_SERVICE_ACCOUNT` secret**;
+- in the Cloud console, open the `github-deploy` service account → **Keys** → delete its key.
+
+While you're there, the account only needs **Firebase Hosting Admin**, **Firebase Rules Admin** and **Service Usage Consumer**: swap out the broader **Firebase Admin** role.
+
 **Feature switches.** Some features ship switched off and are turned on with a repository *variable* (not a secret): **Settings → Secrets and variables → Actions → Variables → New repository variable**, then **Actions → Deploy → Run workflow** to rebuild.
 
 | Variable | Value | Turns on |
@@ -201,6 +229,23 @@ The emulator has a fake Google sign-in, so you can test everything.
 ## AI assistant connector (optional)
 
 Splitr can also be used from Claude, ChatGPT and other AI assistants through a small connector in [`mcp/`](mcp/README.md). It is a separate Cloudflare Worker (free plan), not part of this build, and it signs people in with the same Firebase project. Setup, deploy and how to add it to each assistant: [mcp/README.md](mcp/README.md).
+
+---
+
+## Visit statistics (optional)
+
+`stats/` is a small Cloudflare Worker that counts visits to the website and the app and shows them on a password-protected dashboard. It uses no cookies and stores no IP addresses: a visitor is a hash that changes every day. It runs on the free Workers and D1 plans.
+
+```bash
+cd stats && npm install
+npx wrangler d1 create splitr-stats        # paste the database_id into wrangler.jsonc
+npx wrangler d1 execute splitr-stats --remote --file schema.sql
+npx wrangler secret put DASH_PASSWORD      # the dashboard password
+openssl rand -base64 32 | npx wrangler secret put SESSION_KEY
+npx wrangler deploy
+```
+
+Then set the repository variable `VITE_STATS_URL` to the worker's address so the deployed app sends visits, and list the website and app addresses in `ORIGINS` in `wrangler.jsonc`. Raw events are kept for 7 days. A nightly job folds them into daily totals, which are kept.
 
 ---
 

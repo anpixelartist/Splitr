@@ -1,4 +1,5 @@
-import type { Expense } from '../types';
+import type { Expense, ExpenseCategory } from '../types';
+export type { ExpenseCategory } from '../types';
 import { normalizeSearch } from './activity';
 
 // ─── How the group screen lists expenses ─────────────────────────────────────
@@ -97,27 +98,23 @@ export function groupForFeed<E extends { createdAt: string }>(items: E[], now: n
 
 // ─── A small picture for each expense, guessed from its description ──────────
 
-export type ExpenseCategory =
-  | 'food' | 'drinks' | 'coffee' | 'groceries' | 'transport' | 'fuel' | 'flight' | 'train'
-  | 'stay' | 'rent' | 'bills' | 'shopping' | 'fun' | 'health' | 'gift' | 'other';
-
 // Checked in order: the first category with a word that starts a word of the
 // description wins ("cab" matches "Cab from airport", not "Scabbard").
 const CATEGORY_WORDS: [ExpenseCategory, string[]][] = [
-  ['flight', ['flight', 'airline', 'plane', 'indigo', 'vistara']],
-  ['train', ['train', 'metro', 'irctc', 'rail']],
-  ['fuel', ['petrol', 'diesel', 'fuel', 'gas station', 'cng']],
-  ['transport', ['cab', 'taxi', 'uber', 'ola', 'auto', 'rickshaw', 'bus', 'scooter', 'bike', 'car', 'toll', 'parking', 'ferry', 'airport', 'drop', 'pickup', 'rapido']],
-  ['coffee', ['coffee', 'cafe', 'café', 'chai', 'tea', 'starbucks']],
-  ['drinks', ['beer', 'bar', 'pub', 'drinks', 'wine', 'feni', 'club', 'cocktail', 'whisky', 'vodka', 'alcohol']],
-  ['groceries', ['grocery', 'groceries', 'supermarket', 'vegetables', 'fruits', 'milk', 'blinkit', 'zepto', 'bigbasket', 'instamart', 'water']],
-  ['food', ['dinner', 'lunch', 'breakfast', 'brunch', 'food', 'pizza', 'burger', 'thali', 'biryani', 'restaurant', 'snacks', 'maggi', 'ice cream', 'dessert', 'swiggy', 'zomato', 'meal', 'shack', 'dosa', 'momos', 'sushi', 'bbq', 'cake']],
-  ['stay', ['hotel', 'villa', 'airbnb', 'hostel', 'stay', 'resort', 'room', 'oyo']],
+  ['flight', ['flight', 'airline', 'plane', 'indigo', 'vistara', 'akasa', 'airindia', 'spicejet', 'makemytrip', 'goibibo', 'cleartrip']],
+  ['train', ['train', 'metro', 'irctc', 'rail', 'railway', 'railways']],
+  ['fuel', ['petrol', 'diesel', 'fuel', 'gas station', 'cng', 'hpcl', 'bpcl', 'iocl', 'indian oil']],
+  ['transport', ['cab', 'taxi', 'uber', 'ola', 'auto', 'rickshaw', 'bus', 'scooter', 'bike', 'car', 'toll', 'parking', 'ferry', 'airport', 'drop', 'pickup', 'rapido', 'abhibus', 'redbus', 'fastag', 'blusmart', 'namma yatri', 'bmtc', 'ksrtc', 'msrtc']],
+  ['coffee', ['coffee', 'cafe', 'café', 'chai', 'tea', 'starbucks', 'chaayos', 'ccd', 'blue tokai', 'third wave']],
+  ['drinks', ['beer', 'bar', 'pub', 'drinks', 'wine', 'feni', 'club', 'cocktail', 'whisky', 'vodka', 'alcohol', 'wines', 'brewery', 'liquor']],
+  ['groceries', ['grocery', 'groceries', 'supermarket', 'vegetables', 'fruits', 'milk', 'blinkit', 'zepto', 'bigbasket', 'instamart', 'water', 'dmart', 'jiomart', 'reliance fresh', 'more retail', 'nature basket', 'licious', 'kirana']],
+  ['food', ['dinner', 'lunch', 'breakfast', 'brunch', 'food', 'pizza', 'burger', 'thali', 'biryani', 'restaurant', 'snacks', 'maggi', 'ice cream', 'dessert', 'swiggy', 'zomato', 'meal', 'shack', 'dosa', 'momos', 'sushi', 'bbq', 'cake', 'dominos', 'mcdonalds', 'kfc', 'subway', 'haldiram', 'eatfit', 'faasos', 'behrouz', 'barbeque nation', 'eatsure']],
+  ['stay', ['hotel', 'villa', 'airbnb', 'hostel', 'stay', 'resort', 'room', 'oyo', 'treebo', 'fabhotels', 'agoda']],
   ['rent', ['rent', 'deposit', 'maintenance', 'society']],
-  ['bills', ['electricity', 'wifi', 'internet', 'bill', 'recharge', 'gas', 'laundry', 'netflix', 'spotify', 'subscription', 'maid', 'cook']],
-  ['shopping', ['shopping', 'amazon', 'flipkart', 'clothes', 'souvenir', 'souvenirs', 'shoes', 'myntra']],
-  ['fun', ['movie', 'movies', 'tickets', 'concert', 'entry', 'party', 'cruise', 'parasailing', 'trek', 'game', 'bowling', 'show', 'tour', 'diving', 'spa']],
-  ['health', ['medicine', 'pharmacy', 'doctor', 'hospital', 'gym', 'protein', 'whey']],
+  ['bills', ['electricity', 'wifi', 'internet', 'bill', 'recharge', 'gas', 'laundry', 'netflix', 'spotify', 'subscription', 'maid', 'cook', 'jio', 'airtel', 'vodafone', 'bsnl', 'tata play', 'dth', 'bescom', 'tneb', 'mseb', 'broadband', 'hotstar', 'prime video']],
+  ['shopping', ['shopping', 'amazon', 'flipkart', 'clothes', 'souvenir', 'souvenirs', 'shoes', 'myntra', 'ajio', 'nykaa', 'meesho', 'decathlon']],
+  ['fun', ['movie', 'movies', 'tickets', 'concert', 'entry', 'party', 'cruise', 'parasailing', 'trek', 'game', 'bowling', 'show', 'tour', 'diving', 'spa', 'bookmyshow', 'pvr', 'inox']],
+  ['health', ['medicine', 'pharmacy', 'doctor', 'hospital', 'gym', 'protein', 'whey', 'apollo', 'pharmeasy', 'netmeds', 'medplus', '1mg', 'practo']],
   ['gift', ['gift', 'birthday', 'present']],
 ];
 

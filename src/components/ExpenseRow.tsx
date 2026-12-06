@@ -1,35 +1,16 @@
 import React from 'react';
-import {
-  Utensils, Wine, Coffee, ShoppingBasket, Car, Fuel, Plane, TrainFront, BedDouble, House,
-  Zap, ShoppingBag, Ticket, HeartPulse, Gift, Receipt, Check, MoreHorizontal,
-  type LucideIcon,
-} from 'lucide-react';
+import { Check, MoreHorizontal } from 'lucide-react';
 import type { Expense } from '../types';
-import { expenseCategory, myImpact, type ExpenseCategory } from '../lib/expenseFeed';
+import { myImpact } from '../lib/expenseFeed';
+import { CATEGORY_LOOK, LABEL_COLORS } from '../lib/categoryLook';
+import { resolveLabel } from '../lib/customLabels';
+import type { CustomLabel } from '../types';
 import { useLongPress } from './useLongPress';
-
-// Apple system colours on a soft wash of themselves: readable in both themes
-const CATEGORY_LOOK: Record<ExpenseCategory, { icon: LucideIcon; tint: string }> = {
-  food:      { icon: Utensils,       tint: 'text-[#FF9F0A] bg-[#FF9F0A]/15' },
-  drinks:    { icon: Wine,           tint: 'text-[#BF5AF2] bg-[#BF5AF2]/15' },
-  coffee:    { icon: Coffee,         tint: 'text-[#AC8E68] bg-[#AC8E68]/15' },
-  groceries: { icon: ShoppingBasket, tint: 'text-[#34C759] bg-[#34C759]/15' },
-  transport: { icon: Car,            tint: 'text-[#0A84FF] bg-[#0A84FF]/15' },
-  fuel:      { icon: Fuel,           tint: 'text-[#FF6961] bg-[#FF6961]/15' },
-  flight:    { icon: Plane,          tint: 'text-[#5AC8FA] bg-[#5AC8FA]/15' },
-  train:     { icon: TrainFront,     tint: 'text-[#5E5CE6] bg-[#5E5CE6]/15' },
-  stay:      { icon: BedDouble,      tint: 'text-[#30B0C7] bg-[#30B0C7]/15' },
-  rent:      { icon: House,          tint: 'text-[#30B0C7] bg-[#30B0C7]/15' },
-  bills:     { icon: Zap,            tint: 'text-[#FFCC00] bg-[#FFCC00]/15' },
-  shopping:  { icon: ShoppingBag,    tint: 'text-[#FF375F] bg-[#FF375F]/15' },
-  fun:       { icon: Ticket,         tint: 'text-[#FF2D55] bg-[#FF2D55]/15' },
-  health:    { icon: HeartPulse,     tint: 'text-[#FF453A] bg-[#FF453A]/15' },
-  gift:      { icon: Gift,           tint: 'text-[#FF375F] bg-[#FF375F]/15' },
-  other:     { icon: Receipt,        tint: 'text-gray-500 bg-gray-100' },
-};
 
 type Props = {
   expense: Expense;
+  /** The group's custom labels by id, to show the expense's own label */
+  labels?: ReadonlyMap<string, CustomLabel>;
   uid: string | undefined;
   payerName: string;
   money: (n: number) => string;
@@ -44,9 +25,11 @@ type Props = {
   onActions: () => void;
 };
 
-export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, settled, notCounted = false, date, hasActions, onOpen, onActions }) => {
+export const ExpenseRow: React.FC<Props> = ({ expense, labels, uid, payerName, money, settled, notCounted = false, date, hasActions, onOpen, onActions }) => {
   const { consumeLongPress, handlers } = useLongPress(onActions);
-  const { icon: Icon, tint } = CATEGORY_LOOK[expenseCategory(expense.description)];
+  const shown = resolveLabel(expense, labels);
+  const { icon: Icon, tint: builtInTint } = CATEGORY_LOOK[shown.category];
+  const tint = shown.custom ? LABEL_COLORS[shown.custom.color].tint : builtInTint;
   const impact = myImpact(expense, uid);
   const paidByMe = expense.paidBy === uid;
 
@@ -67,11 +50,13 @@ export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, se
         type="button"
         {...(hasActions ? handlers : {})}
         onClick={() => { if (!consumeLongPress()) onOpen(); }}
-        aria-label={`${expense.description}. ${date ? `${date}. ` : ''}${subtitle}. ${side.label}${side.amount ? ` ${side.amount}` : ''}${expense.editedBy ? '. Edited' : ''}${settled ? '. Settled' : ''}${notCounted ? '. Not counted: the shares don\'t add up, or it names someone outside the group' : ''}`}
+        aria-label={`${expense.description}. ${shown.custom ? `${shown.custom.name}. ` : ''}${date ? `${date}. ` : ''}${subtitle}. ${side.label}${side.amount ? ` ${side.amount}` : ''}${expense.editedBy ? '. Edited' : ''}${settled ? '. Settled' : ''}${notCounted ? '. Not counted: the shares don\'t add up, or it names someone outside the group' : ''}`}
         className="w-full text-left flex items-center gap-3 pl-4 select-none [-webkit-touch-callout:none] hover:bg-gray-50 active:bg-gray-100 transition-colors focus-visible:outline-none focus-visible:bg-gray-50"
       >
         <span aria-hidden="true" className={`relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>
-          <Icon className="w-5 h-5" strokeWidth={2} />
+          {shown.custom
+            ? <span className="text-xl leading-none">{shown.custom.emoji}</span>
+            : <Icon className="w-5 h-5" strokeWidth={2} />}
           {settled && (
             <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-green-500 ring-2 ring-surface flex items-center justify-center">
               <Check className="w-2.5 h-2.5 text-white" strokeWidth={4} />

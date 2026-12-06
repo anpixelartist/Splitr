@@ -54,6 +54,42 @@ export type Expense = {
   editedAt?: number;    // ms, server time
   split?: SplitConfig;  // how it was split, so editing reopens it the same way (absent on older expenses)
   source?: ExpenseSource; // added from a shared UPI receipt
+  category?: ExpenseCategory;          // its label (absent on older expenses: guessed from the description)
+  categorySource?: CategorySource;     // how the label was set
+  labelId?: string;                    // a custom label of this group (lib/customLabels.ts); `category` is then its base
+  placeKey?: string;                   // receipt expenses: HMAC of the place with its adder's own secret (lib/places.ts)
+};
+
+/** The labels an expense can have, in the order they are offered */
+export const EXPENSE_CATEGORIES = [
+  'food', 'drinks', 'coffee', 'groceries', 'transport', 'fuel', 'flight', 'train',
+  'stay', 'rent', 'bills', 'shopping', 'fun', 'health', 'gift', 'other',
+] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+/**
+ * How a label was set: 'picked' (the person tapped it), 'suggested' (they kept
+ * what their own place or name memory recommended), 'guessed' (they left the
+ * keyword guess or Other). Only the first two are trustworthy training labels.
+ */
+export const CATEGORY_SOURCES = ['picked', 'suggested', 'guessed'] as const;
+export type CategorySource = (typeof CATEGORY_SOURCES)[number];
+
+/** The colours a custom label can have: keys of LABEL_COLORS in lib/categoryLook.ts (same list in firestore.rules) */
+export const LABEL_COLOR_IDS = [
+  'orange', 'purple', 'brown', 'green', 'blue', 'coral', 'sky', 'indigo', 'teal', 'yellow', 'pink', 'red', 'gray',
+] as const;
+export type LabelColor = (typeof LABEL_COLOR_IDS)[number];
+
+/** A label a group made up: groups/{gid}/labels/{id}. Members only; the group's expenses point at it by `labelId`. */
+export type CustomLabel = {
+  id: string;
+  name: string;               // 1 to 24 characters
+  emoji: string;
+  color: LabelColor;
+  base: ExpenseCategory;      // the built-in label its expenses count as (totals, the connector)
+  createdBy: string;          // uid: they and the group's admins can change or delete it
+  createdAt: number;          // ms, server time
 };
 
 /** Apps a shared UPI receipt can come from ('other': not recognised) */
@@ -68,13 +104,6 @@ export type ExpenseSource = {
   kind: 'upi';
   app: (typeof RECEIPT_APPS)[number];
   refHash: string; // 64 lowercase hex characters
-};
-
-export const isExpenseSource = (v: unknown): v is ExpenseSource => {
-  const s = v as ExpenseSource | null;
-  return !!s && typeof s === 'object' && Object.keys(s).length === 3 && s.kind === 'upi'
-    && (RECEIPT_APPS as readonly string[]).includes(s.app)
-    && typeof s.refHash === 'string' && /^[0-9a-f]{64}$/.test(s.refHash);
 };
 
 // ── How an expense is split (see lib/splits.ts) ─────────────────────────────

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The site's theme colours (manifest background_color, dark mode surface) -->
+    <color name="background">#F2F2F7</color>
+    <color name="background_dark">#000000</color>
+    <color name="icon_background">#1F6FEB</color>
+</resources>

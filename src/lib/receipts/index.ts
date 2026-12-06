@@ -3,7 +3,11 @@
 // Pure functions: they get the text that came with the share, the file name and
 // (when needed) text read from the image on the phone, and return what they are
 // sure of. Anything unsure is left out; the person fills it in. Money is only
-// taken from text with a ₹ sign.
+// taken from text with a ₹ sign (or, with word positions, proof of one: layout.ts).
+
+import { amountFromLayout, pageText, payeeFromLayout, tidyPayeeLine, upiIdFromLayout, normalizeUpiId, type OcrPage } from './layout';
+
+export type { OcrPage } from './layout';
 
 export type ReceiptApp = 'phonepe' | 'bhim' | 'supermoney' | 'paytm' | 'gpay';
 
@@ -14,6 +18,8 @@ export interface ReceiptInput {
   fileName?: string;
   /** Text read from the receipt image on the phone */
   ocrText?: string;
+  /** The same reading with word positions and confidence, when the reader gives them */
+  ocr?: OcrPage;
   /** When it was shared, to give a year to dates printed without one */
   sharedAt?: Date;
 }
@@ -27,6 +33,10 @@ export interface ParsedReceipt {
   date?: string;
   /** The 12-digit UPI reference (RRN/UTR). Only its hash is ever stored. */
   ref?: string;
+  /** The payee's UPI ID as shown, masked ones as "*4821@ybl". Kept on the phone. */
+  upiId?: string;
+  /** Set when the receipt is not a finished payment out: nothing is filled in then */
+  notPaid?: 'failed' | 'pending' | 'received';
 }
 
 // ── Pieces ──────────────────────────────────────────────────────────────────
@@ -87,13 +97,16 @@ export function findMisreadRupee(text: string): string | undefined {
   return found.size === 1 ? [...found][0] : undefined;
 }
 
-const REF_LABEL = /(?:UTR|UPI\s*(?:Ref(?:erence)?|transaction)\s*(?:No\.?|ID|Number)?|Transaction\s*ID)\s*[:-]?\s*(\d{12})(?!\d)/i;
+// "UR" and "UTF" are how Tesseract sometimes reads "UTR"
+const REF_LABEL = /(?:\bUTR|\bUTF|\bUR|UPI\s*(?:Ref(?:erence)?|transaction)\s*(?:No\.?|ID|Number)?|Transaction\s*ID)\s*[:-]?\s*(\d{12})(?!\d)/i;
 
 /** The 12-digit UPI reference: a labelled one first, else the only 12-digit number present */
 export function findUpiRef(text: string): string | undefined {
   const labelled = text.match(REF_LABEL);
   if (labelled) return labelled[1];
-  const all = new Set([...text.matchAll(/(?<!\d)(\d{12})(?!\d)/g)].map(m => m[1]));
+  // A merchant's UPI ID can hold 12 digits too ("shop.100000000001@examplebank")
+  const bare = text.replace(/[\w.-]+@[A-Za-z][\w.]*/g, ' ');
+  const all = new Set([...bare.matchAll(/(?<![\d.])(\d{12})(?!\d)/g)].map(m => m[1]));
   return all.size === 1 ? [...all][0] : undefined;
 }
 
@@ -133,6 +146,14 @@ export function findDate(text: string, sharedAt: Date = new Date()): string | un
   return undefined;
 }
 
+/** The payee's UPI ID from plain text: the first one, before the payer's ("From:") */
+export function findUpiId(text: string): string | undefined {
+  const payerAt = text.search(/^\s*(From\s*:|Debited from)/im);
+  const before = payerAt >= 0 ? text.slice(0, payerAt) : text;
+  const m = before.match(/([A-Za-z0-9.\-_•*]+@[A-Za-z][A-Za-z0-9.]*)/);
+  return m ? normalizeUpiId(m[1]) : undefined;
+}
+
 /** A payee name as shown: one line, no stray symbols, not just digits */
 export function cleanPayee(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -155,13 +176,28 @@ function after(lines: string[], label: RegExp): string | undefined {
 
 // ── Per app ─────────────────────────────────────────────────────────────────
 
+function appIn(text: string): ReceiptApp | undefined {
+  // UPI IDs name banks and gateways ("paytm.s1abc@pty", "x@superyes"), not the app used
+  const t = text.replace(/[\w.\-•*]+@[A-Za-z][\w.]*/g, ' ');
+  if (/on Google Pay|Google transaction ID|\bG\s?Pay\b/i.test(t)) return 'gpay';
+  if (/using paytm|\bpaytm\b/i.test(t)) return 'paytm';
+  if (/PhonePe/i.test(t)) return 'phonepe';
+  if (/super\.?\s?money/i.test(t)) return 'supermoney';
+  if (/\bBHIM\b/i.test(t)) return 'bhim';
+  return undefined;
+}
+
+/** The app: what it says about itself in the share first, then the receipt */
 export function detectApp(input: ReceiptInput): ReceiptApp | undefined {
-  const all = `${input.text ?? ''}\n${input.fileName ?? ''}\n${input.ocrText ?? ''}`;
-  if (/on Google Pay|Google transaction ID|\bG\s?Pay\b/i.test(all)) return 'gpay';
-  if (/using paytm|\bpaytm\b/i.test(all)) return 'paytm';
-  if (/PhonePe/i.test(all)) return 'phonepe';
-  if (/super\.?money/i.test(all)) return 'supermoney';
-  if (/\bBHIM\b/i.test(all)) return 'bhim';
+  return appIn(`${input.text ?? ''}\n${input.fileName ?? ''}`) ?? appIn(input.ocrText ?? (input.ocr ? pageText(input.ocr) : ''));
+}
+
+/** Failed, pending or money received: a receipt that is not an expense yet */
+export function notPaidReason(text: string): ParsedReceipt['notPaid'] {
+  const head = text.split(/\r?\n/).filter(l => l.trim()).slice(0, 6).join('\n');
+  if (/\b(failed|declined|unsuccessful)\b/i.test(head)) return 'failed';
+  if (/\b(pending|processing|in progress)\b/i.test(head)) return 'pending';
+  if (/\bReceived from\b|\bMoney received\b|\bYou received\b/i.test(text)) return 'received';
   return undefined;
 }
 
@@ -198,19 +234,34 @@ export function parseReceipt(input: ReceiptInput): ParsedReceipt {
     out.payee = cleanPayee(gf[2]);
   }
 
-  // 2. Text read from the image
-  const ocr = input.ocrText ?? '';
+  // 2. Text read from the image, and where its words sit when we have that
+  const page = input.ocr;
+  const ocr = input.ocrText ?? (page ? pageText(page) : '');
   if (ocr.trim()) {
     const lines = ocr.split(/\r?\n/);
-    const amount = findRupeeAmount(ocr) ?? findMisreadRupee(ocr);
+    // With positions: proof of a ₹ per figure. Without: ₹ signs in the text.
+    const fromLayout = page ? amountFromLayout(page) : undefined;
+    const fromText = findRupeeAmount(ocr) ?? (page ? undefined : findMisreadRupee(ocr));
+    const amount = fromLayout && fromText && fromLayout !== fromText ? null : fromLayout ?? fromText;
     // Two sources that disagree: leave it to the person
-    if (out.amount && amount && out.amount !== amount) delete out.amount;
+    if (amount === null || (out.amount && amount && out.amount !== amount)) delete out.amount;
     else if (!out.amount && amount) out.amount = amount;
-    if (!out.payee && app) out.payee = cleanPayee(after(lines, PAYEE_LABELS[app]));
+    if (!out.payee) {
+      const raw = (page && payeeFromLayout(page)) || (app ? after(lines, PAYEE_LABELS[app]) : undefined);
+      out.payee = cleanPayee(raw && tidyPayeeLine(raw));
+    }
+    const upiId = page ? upiIdFromLayout(page) : findUpiId(ocr);
+    if (upiId) out.upiId = upiId;
     const ref = findUpiRef(ocr);
     if (ref) out.ref = ref;
     const date = findDate(ocr, input.sharedAt);
     if (date) out.date = date;
+    const notPaid = notPaidReason(ocr);
+    if (notPaid) {
+      // Not an expense: keep only what helps the person see which receipt it was
+      out.notPaid = notPaid;
+      delete out.amount;
+    }
   }
 
   if (!out.payee) delete out.payee;

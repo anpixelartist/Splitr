@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { X, CheckCircle2, Loader2, Share2, IndianRupee } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, CheckCircle2, Loader2, Share2, IndianRupee, QrCode } from 'lucide-react';
 import type { SettlementTransaction } from '../types';
 import { shareSettlementImage } from '../lib/shareSettlement';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
-import { canOpenUpiLinks, upiPayLink } from '../lib/upi';
+import { PaySheet } from './PaySheet';
+import { recentUpiChange } from '../lib/upi';
 
 interface Props {
   currency?: string;
@@ -15,6 +16,8 @@ interface Props {
   onClose: () => void;
   /** A member's UPI ID, when they shared one (Pay & split) */
   payIdOf?: (uid: string) => string | undefined;
+  /** When a member's UPI ID last changed (ms), for the "changed recently" warning */
+  payIdChangedAtOf?: (uid: string) => number | undefined;
   /** Members with an account, who could add a UPI ID (name-only people can't) */
   members?: string[];
 }
@@ -28,6 +31,7 @@ export const SettleModal: React.FC<Props> = ({
   onClose,
   currency = DEFAULT_CURRENCY,
   payIdOf,
+  payIdChangedAtOf,
   members = [],
 }) => {
   const digits = currencyDigits(currency);
@@ -41,18 +45,10 @@ export const SettleModal: React.FC<Props> = ({
   const [done, setDone] = useState(false);
   const [recorded, setRecorded] = useState<SettlementTransaction[]>([]);
   const [sharing, setSharing] = useState(false);
-  // Pay & split: the payment handed to a UPI app, and whether we're back from it
-  const [paying, setPaying] = useState<SettlementTransaction | null>(null);
-  const [back, setBack] = useState(false);
-  const upiOk = currency === 'INR' && canOpenUpiLinks();
-
-  // Splitr gets no answer from the UPI app, so ask when the person comes back
-  useEffect(() => {
-    if (!paying) return;
-    const onVisible = () => { if (document.visibilityState === 'visible') setBack(true); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [paying]);
+  // Pay & split: a QR for the payer's own UPI app (PaySheet), for one row
+  const [sheet, setSheet] = useState<{ mode: 'pay' | 'receive'; t: SettlementTransaction } | null>(null);
+  const upiOk = currency === 'INR';
+  const myUpiId = payIdOf?.(currentUserId);
 
   const toggle = (key: string) =>
     setDeselected(prev => {
@@ -89,19 +85,18 @@ export const SettleModal: React.FC<Props> = ({
     }
   };
 
-  // "Yes, I paid": recorded like any payment; the receiver still confirms it
-  const recordPaid = async () => {
-    if (!paying) return;
+  // From the QR sheet: recorded like any payment; a receiver who isn't me still confirms it
+  const recordFromSheet = async () => {
+    if (!sheet) return;
     setRecording(true);
     try {
-      await onRecord([paying]);
-      setRecorded([paying]);
+      await onRecord([sheet.t]);
+      setRecorded([sheet.t]);
       setDone(true);
+      setSheet(null);
     } catch {
       setRecording(false);
     }
-    setPaying(null);
-    setBack(false);
   };
 
   const handleShare = async () => {
@@ -151,6 +146,18 @@ export const SettleModal: React.FC<Props> = ({
             </button>
           </div>
         </div>
+      ) : sheet ? (
+        <PaySheet
+          mode={sheet.mode}
+          otherName={getUserName(sheet.mode === 'pay' ? sheet.t.to : sheet.t.from)}
+          payeeName={getUserName(sheet.t.to)}
+          upiId={(sheet.mode === 'pay' ? payIdOf?.(sheet.t.to) : myUpiId) ?? ''}
+          amount={sheet.t.amount}
+          note={`Splitr ${groupName}`}
+          changedWhen={sheet.mode === 'pay' ? recentUpiChange(payIdChangedAtOf?.(sheet.t.to)) : undefined}
+          onRecord={recordFromSheet}
+          onBack={() => setSheet(null)}
+        />
       ) : (
         /* ── Normal modal ───────────────────────────────────────────────────── */
         <div className="bg-surface w-full max-w-md sheet rounded-t-3xl sm:rounded-3xl shadow-xl flex flex-col max-h-[90dvh] overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0">
@@ -173,22 +180,6 @@ export const SettleModal: React.FC<Props> = ({
 
           {/* Transaction list */}
           <div className="flex-1 overflow-y-auto p-4 space-y-2">
-            {paying && back && (
-              <div role="alert" className="anim-fade-in p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm space-y-2">
-                <p className="font-semibold text-gray-900">
-                  Did you pay {getUserName(paying.to)} {formatMoney(paying.amount, currency)}?
-                </p>
-                <p className="text-gray-500">Splitr can’t see your UPI app. If it went through, record it and {getUserName(paying.to)} will be asked to confirm.</p>
-                <div className="flex gap-2">
-                  <button onClick={recordPaid} disabled={recording} className="flex-1 py-2 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50">
-                    Yes, record it
-                  </button>
-                  <button onClick={() => { setPaying(null); setBack(false); }} disabled={recording} className="flex-1 py-2 rounded-lg bg-gray-100 text-gray-700 font-medium">
-                    No
-                  </button>
-                </div>
-              </div>
-            )}
             {pendingTransactions.map(t => {
               const key = keyOf(t);
               const isSelected = !deselected.has(key);
@@ -248,22 +239,30 @@ export const SettleModal: React.FC<Props> = ({
                     />
                   </div>
                   {(() => {
-                    // Pay & split: only my own payments, to someone who shared a UPI ID
+                    // Pay & split: I pay someone who shared a UPI ID, or show my QR to someone paying me
                     const amount = amountFor(t);
-                    const payee = payIdOf?.(t.to);
-                    const link = upiOk && t.from === currentUserId && payee && amount
-                      ? upiPayLink({ upiId: payee, name: getUserName(t.to), amount, note: `Splitr ${groupName}` })
-                      : undefined;
-                    return link && (
-                      <a
-                        href={link}
-                        onClick={() => { setPaying({ ...t, amount: amount! }); setBack(false); }}
-                        aria-label={`Pay ${toName} ${formatMoney(amount!, currency)} with a UPI app`}
+                    if (!upiOk || !amount || amount > 100000) return null;
+                    if (t.from === currentUserId && payIdOf?.(t.to)) return (
+                      <button
+                        type="button"
+                        onClick={() => setSheet({ mode: 'pay', t: { ...t, amount } })}
+                        aria-label={`Pay ${toName} ${formatMoney(amount, currency)} with a UPI app`}
                         className="shrink-0 flex items-center gap-1 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold active:scale-[0.97]"
                       >
                         <IndianRupee className="w-3.5 h-3.5" /> Pay
-                      </a>
+                      </button>
                     );
+                    if (t.to === currentUserId && myUpiId) return (
+                      <button
+                        type="button"
+                        onClick={() => setSheet({ mode: 'receive', t: { ...t, amount } })}
+                        aria-label={`Show a QR for ${fromName} to pay you ${formatMoney(amount, currency)}`}
+                        className="shrink-0 flex items-center gap-1 px-3 py-2 rounded-lg bg-blue-50 text-blue-700 dark:text-blue-300 text-sm font-semibold active:scale-[0.97]"
+                      >
+                        <QrCode className="w-3.5 h-3.5" /> QR
+                      </button>
+                    );
+                    return null;
                   })()}
                 </div>
               );

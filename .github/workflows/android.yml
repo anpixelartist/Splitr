@@ -1,0 +1,33 @@
+name: Android
+
+# Builds the Android app (android/) when it changes. No signing key here:
+# release builds are signed locally (android/README.md).
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build the debug app
+        working-directory: android
+        # Any host will do for a build check
+        env:
+          SPLITR_HOST: example.web.app
+        run: ./gradlew --no-daemon assembleDebug

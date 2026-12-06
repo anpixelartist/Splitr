@@ -7,8 +7,9 @@ import { useAuth } from '../context/AuthContext';
 import { useMarkSeenWhileOpen } from '../context/PrefsContext';
 import { recordGroupUse } from '../lib/groupUse';
 import { ArrowLeft, Share2, Plus, Crown, Trash2, CheckCircle2, MoreHorizontal, LogOut, ChevronDown, ChevronRight, SearchX, UserPlus, Loader2, Copy, ArrowRight, X, Pencil, ShieldCheck, ShieldOff, Unlink } from 'lucide-react';
-import { calculateBalances, calculateSettlements, isSettled } from '../lib/settlement';
+import { calculateBalances, isSettled } from '../lib/settlement';
 import { AddExpenseModal } from '../components/AddExpenseModal';
+import { ScanReceiptButton } from '../components/ScanReceiptButton';
 import { SettleModal } from '../components/SettleModal';
 import { BalanceHero } from '../components/BalanceHero';
 import { ExpenseFeed } from '../components/ExpenseFeed';
@@ -20,9 +21,11 @@ import { useToast } from '../context/ToastContext';
 import { DEFAULT_CURRENCY, formatMoney, formatDate } from '../lib/money';
 import { unclaimedParticipants, claimedBy, memberCount } from '../lib/claims';
 import { effectiveStatus, allowedActions } from '../lib/payments';
-import { ledger } from '../lib/ledger';
+import { ledger, overpayment, planAfterPending } from '../lib/ledger';
+import { labelMap } from '../lib/customLabels';
+import { receiptFor } from '../lib/receipts/handoff';
 import { readPrefill, markGroupUsed, type Prefill } from '../lib/prefill';
-import { isExpenseSource, type Expense, type PaymentStatus, type SettlementRecord } from '../types';
+import { type Expense, type PaymentStatus, type SettlementRecord } from '../types';
 
 /** `value`, except that while `hold` is true it stays at what it was when holding began */
 function useHeldWhile<T>(value: T, hold: boolean): T {
@@ -58,8 +61,10 @@ export const GroupDetails: React.FC = () => {
     leaveGroup,
     claimParticipant,
     unlinkClaim,
-    payIds,
+    payIds, payIdChangedAt,
+    labels,
   } = useGroup();
+  const labelsById = useMemo(() => labelMap(labels), [labels]);
 
   const { showToast } = useToast();
   const currency = currentGroup?.currency ?? DEFAULT_CURRENCY;
@@ -72,7 +77,8 @@ export const GroupDetails: React.FC = () => {
   const [prefill, setPrefill] = useState<Prefill | undefined>(undefined);
   // The share page passes the receipt's hashed reference in navigation state, never in the link
   const location = useLocation();
-  const sharedSource = (location.state as { source?: unknown } | null)?.source;
+  // A receipt handed over by the share page (lib/receipts/handoff.ts)
+  const sharedReceipt = receiptFor((location.state as { receipt?: unknown } | null)?.receipt);
   const [openExpense, setOpenExpense] = useState<Expense | null>(null);
   const [isSettleOpen, setIsSettleOpen] = useState(false);
   // While an expense sheet is open the page behind it keeps showing what it
@@ -122,10 +128,10 @@ export const GroupDetails: React.FC = () => {
   const wantsAdd = searchParams.get('add') === '1';
   useEffect(() => {
     if (!wantsAdd || !isMember || !currentGroup) return;
-    setPrefill({ ...readPrefill(searchParams), ...(isExpenseSource(sharedSource) ? { source: sharedSource } : {}) });
+    setPrefill({ ...readPrefill(searchParams), ...(sharedReceipt ? { receipt: sharedReceipt } : {}) });
     setIsAddExpenseOpen(true);
     setSearchParams({}, { replace: true });
-  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams, sharedSource]);
+  }, [wantsAdd, isMember, currentGroup, searchParams, setSearchParams, sharedReceipt]);
 
   // getUsersInGroup is now synchronous — reads from group.memberNames, no Firestore
   const groupUsers = useMemo(() => getUsersInGroup(), [getUsersInGroup]);
@@ -148,7 +154,8 @@ export const GroupDetails: React.FC = () => {
     () => calculateBalances(counted.expenses, confirmedPayments),
     [counted, confirmedPayments],
   );
-  const settlementPlan = useMemo(() => calculateSettlements(balances), [balances]);
+  // Without the payments waiting for confirmation, so nobody pays a debt twice
+  const settlementPlan = useMemo(() => planAfterPending(counted, settlementRecords), [counted, settlementRecords]);
   const { groupSpend, yourShare } = useMemo(() => ({
     groupSpend: counted.expenses.reduce((sum, e) => sum + e.amount, 0),
     yourShare: counted.expenses.reduce((sum, e) => sum + (e.splits.find(s => s.userId === user?.uid)?.amount ?? 0), 0),
@@ -168,11 +175,13 @@ export const GroupDetails: React.FC = () => {
   const isExpenseSettled = (expense: { createdAt: string }) =>
     lastSettledAt !== null &&
     settlementPlan.length === 0 &&
+    pendingPayments.length === 0 &&
     expense.createdAt <= lastSettledAt;
 
   // The group banner shows only when every expense is pre-settlement (no new unsettled expenses)
   const isGroupSettled =
     settlementPlan.length === 0 &&
+    pendingPayments.length === 0 &&
     confirmedPayments.length > 0 &&
     expenses.length > 0 &&
     expenses.every(e => e.createdAt <= (lastSettledAt ?? ''));
@@ -257,6 +266,10 @@ export const GroupDetails: React.FC = () => {
 
   const handlePaymentAction = async (r: SettlementRecord, action: PaymentStatus) => {
     const payment = `${money(r.amount)} from ${nameOrYou(r.from)} to ${nameOrYou(r.to)}`;
+    const extra = action === 'confirmed' ? overpayment(counted, r) : 0;
+    if (extra > 0 && !window.confirm(
+      `Confirm ${payment}?\n\nThat's ${money(extra)} more than ${nameOrYou(r.from)} still owed. It may be the same payment recorded twice: if so, reject it instead.`,
+    )) return;
     if (action === 'rejected' && !window.confirm(`Reject ${payment}?\n\nIt won't count, and balances stay as they are.`)) return;
     if (action === 'cancelled' && (r.status ?? 'confirmed') === 'confirmed'
       && !window.confirm(`Undo ${payment}?\n\nBalances go back to before this payment.`)) return;
@@ -563,6 +576,7 @@ export const GroupDetails: React.FC = () => {
               <ExpenseFeed
                 key={currentGroup.id}
                 expenses={expenses}
+                labels={labelsById}
                 uid={user?.uid}
                 nameOf={nameOf}
                 money={money}
@@ -622,9 +636,13 @@ export const GroupDetails: React.FC = () => {
               </div>
               {settlementPlan.length === 0 ? (
                 <div className="bg-surface rounded-[1.375rem] px-4 py-5 text-center">
-                  <p className="font-medium text-gray-700">{isGroupSettled ? 'Everyone is settled up' : 'Nobody owes anything'}</p>
+                  <p className="font-medium text-gray-700">
+                    {pendingPayments.length > 0 ? 'Nothing left to pay' : isGroupSettled ? 'Everyone is settled up' : 'Nobody owes anything'}
+                  </p>
                   <p className="text-xs text-gray-500 mt-1">
-                    {expenses.length === 0 ? 'Add an expense to start tracking' : 'New expenses will show who pays whom here'}
+                    {pendingPayments.length > 0
+                      ? 'Once the payments above are confirmed'
+                      : expenses.length === 0 ? 'Add an expense to start tracking' : 'New expenses will show who pays whom here'}
                   </p>
                 </div>
               ) : (
@@ -780,7 +798,7 @@ export const GroupDetails: React.FC = () => {
 
       {/* ── Add expense: floats over the list instead of taking a bar ── */}
       <div className="fixed inset-x-0 bottom-0 z-30 pointer-events-none">
-        <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-4 lg:px-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-center lg:justify-start">
+        <div className="max-w-md md:max-w-2xl lg:max-w-5xl mx-auto px-4 lg:px-8 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex justify-center lg:justify-start gap-3">
           <m.button
             onClick={() => { setActiveTab('expenses'); setIsAddExpenseOpen(true); }}
             whileTap={{ scale: 0.94 }}
@@ -790,6 +808,13 @@ export const GroupDetails: React.FC = () => {
           >
             <Plus className="w-[1.375rem] h-[1.375rem]" strokeWidth={2.5} aria-hidden="true" /> Add expense
           </m.button>
+          {isMember && (
+            <ScanReceiptButton
+              inr={currency === 'INR'}
+              listen={!isAddExpenseOpen && !openExpense && !isSettleOpen}
+              onRead={p => { setPrefill(p); setActiveTab('expenses'); setIsAddExpenseOpen(true); }}
+            />
+          )}
         </div>
       </div>
 
@@ -923,6 +948,7 @@ export const GroupDetails: React.FC = () => {
           currentUserId={user?.uid || ''}
           onRecord={async (selected) => { await recordSettlements(selected); }}
           payIdOf={uid => (currentGroup.members.includes(uid) ? payIds[uid] : undefined)}
+          payIdChangedAtOf={uid => payIdChangedAt[uid]}
           members={currentGroup.members}
           onClose={() => setIsSettleOpen(false)}
         />
