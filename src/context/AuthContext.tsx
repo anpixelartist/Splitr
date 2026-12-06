@@ -11,6 +11,7 @@ import { isStoredPhoto, smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
 import { doc, setDoc, getDoc, deleteField, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { lockFor, unlock } from '../lib/appLock';
+import { moveGuestInto, type MoveProgress } from '../lib/accountMove';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
 import { useLoadingScreen } from '../components/LoadingScreen';
@@ -54,10 +55,30 @@ interface AuthContextType {
    */
   updateUpiId: (upiId: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  /** Moving a guest into an existing Google account, while it happens */
+  accountSwitch: AccountSwitch | null;
+  /** The person's answer to "bring your guest groups along?" */
+  answerAccountSwitch: (ok: boolean) => void;
+  /** The Google account has loaded: show "All set", then finish */
+  endAccountSwitch: () => void;
   signOut: () => Promise<void>;
   continueOffline: () => Promise<void>;
   authError: string | null;
   clearAuthError: () => void;
+}
+
+/** Signing in as a Google account that already uses Splitr, step by step (AccountSwitchScene) */
+export type SwitchGroup = { name: string; state: 'waiting' | 'moving' | 'moved' | 'failed' };
+export interface AccountSwitch {
+  phase: 'confirm' | 'moving' | 'loading' | 'done';
+  guestName: string;
+  google: { name: string; email?: string; photo?: string | null };
+  groups: SwitchGroup[];
+}
+
+function withProgress(s: AccountSwitch, p: MoveProgress): AccountSwitch {
+  if (p.type === 'groups') return { ...s, groups: p.names.map(name => ({ name, state: 'waiting' })) };
+  return { ...s, groups: s.groups.map((g, i) => (i === p.index ? { ...g, state: p.type } : g)) };
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -69,6 +90,7 @@ const AuthContext = createContext<AuthContextType>({
   removeContact: async () => {},
   upiId: null, upiIdChangedAt: null, updateUpiId: async () => {},
   signInWithGoogle: async () => {},
+  accountSwitch: null, answerAccountSwitch: () => {}, endAccountSwitch: () => {},
   signOut: async () => {},
   continueOffline: async () => {},
   authError: null,
@@ -214,18 +236,75 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // The Google account already uses Splitr, so the guest can't simply become
+  // it: move the guest's groups and contacts into it first (lib/accountMove.ts),
+  // then switch. If any group couldn't be moved, stay the guest so nothing is
+  // left behind, and say so; trying again picks up where it stopped.
+  // AccountSwitchScene shows each step: the question, groups moving across,
+  // then the account opening.
+  const [accountSwitch, setAccountSwitch] = useState<AccountSwitch | null>(null);
+  const answerRef = useRef<((ok: boolean) => void) | null>(null);
+  const answerAccountSwitch = (ok: boolean) => { answerRef.current?.(ok); answerRef.current = null; };
+  const endAccountSwitch = () => {
+    setAccountSwitch(s => (s && s.phase !== 'done' ? { ...s, phase: 'done' } : s));
+    setTimeout(() => setAccountSwitch(null), 1700); // let "All set" play
+  };
   const handleLinkConflict = async (err: unknown) => {
     const credential = GoogleAuthProvider.credentialFromError(err as AuthError);
-    if (!credential) throw err;
-    const ok = window.confirm(
-      'This Google account is already used with Splitr, so your guest data can\'t be moved into it.\n\n' +
-      'If you switch, the groups, expenses and contacts you made as a guest on this device will no longer be ' +
-      'reachable from here. Groups shared with friends still exist, and you can rejoin them with their codes.\n\n' +
-      'Switch to the Google account anyway?',
-    );
-    if (!ok) return;
-    await signInWithCredential(auth, credential);
+    if (!credential) throw new Error('Google sign-in didn’t finish. Please try again.');
+    const guest = auth.currentUser;
+    // Who the Google account is, as Google sent it back
+    const t = ((err as AuthError).customData as { _tokenResponse?: Record<string, unknown> } | undefined)?._tokenResponse ?? {};
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+    setAccountSwitch({
+      phase: 'confirm',
+      guestName: userNameRef.current || 'Guest',
+      google: {
+        name: text(t.displayName) ?? text(t.fullName) ?? text(t.email) ?? 'Your Google account',
+        email: text(t.email),
+        photo: smallPhotoUrl(text(t.photoUrl)),
+      },
+      groups: [],
+    });
+    const ok = await new Promise<boolean>(resolve => { answerRef.current = resolve; });
+    if (!ok) { setAccountSwitch(null); return; }
+    setAccountSwitch(s => s && { ...s, phase: 'moving' });
+    if (guest?.isAnonymous) {
+      try {
+        const result = await moveGuestInto(credential, { uid: guest.uid, name: userNameRef.current, db },
+          p => setAccountSwitch(s => s && withProgress(s, p)));
+        if (result.failed.length > 0) {
+          setAccountSwitch(null);
+          setAuthError(
+            `${result.failed.length === 1 ? `“${result.failed[0]}” couldn’t` : `${result.failed.length} groups couldn’t`} be moved yet, ` +
+            'so you’re still a guest and nothing was left behind. Check your connection and sign in with Google again.',
+          );
+          return;
+        }
+      } catch (moveErr) {
+        console.error('[Splitr] moving guest data failed', moveErr);
+        setAccountSwitch(null);
+        setAuthError('Your guest groups couldn’t be moved, so you’re still a guest. Check your connection and sign in with Google again.');
+        return;
+      }
+    }
+    try {
+      await signInWithCredential(auth, credential);
+    } catch (signInErr) {
+      setAccountSwitch(null);
+      throw signInErr;
+    }
+    // AccountSwitchScene ends it once the account's groups have loaded
+    setAccountSwitch(s => s && { ...s, phase: 'loading' });
   };
+
+  // Development only (removed from production builds): lets an emulator test
+  // replay a Google sign-in conflict, which the Auth emulator can't produce
+  // with a usable credential
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __splitrDev?: object }).__splitrDev = { handleLinkConflict };
+  });
 
   useEffect(() => {
     if (!isFirebaseConfigured) {
@@ -465,6 +544,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       contacts, addContact, updateContact, removeContact,
       upiId, upiIdChangedAt, updateUpiId,
       signInWithGoogle, signOut, continueOffline, authError,
+      accountSwitch, answerAccountSwitch, endAccountSwitch,
       clearAuthError: () => setAuthError(null),
     }}>
       {!loading && children}

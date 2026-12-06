@@ -13,6 +13,7 @@ import { PrefsProvider } from './context/PrefsContext';
 import { ToastProvider } from './context/ToastContext';
 import { NamePrompt } from './components/NamePrompt';
 import { AppLockGate } from './components/AppLockGate';
+import { AccountSwitchScene } from './components/AccountSwitchScene';
 import { LoadingProvider } from './components/LoadingScreen';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -33,6 +34,8 @@ function App() {
           the animation features the app uses are loaded (m.* components). */}
       <LazyMotion features={domAnimation} strict>
       <MotionConfig reducedMotion="user">
+        {/* Signing a guest into an existing Google account, step by step */}
+        <AccountSwitchScene />
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<RequireAuth><Home /></RequireAuth>} />

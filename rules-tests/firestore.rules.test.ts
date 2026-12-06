@@ -667,3 +667,72 @@ describe('changing your UPI ID', () => {
     await assertSucceeds(updateDoc(me(later), { upiId: deleteField(), upiIdChangedAt: deleteField() }));
   });
 });
+
+describe('moving a guest into a Google account', () => {
+  const MID = 'MVGRP234';
+  const guestDb = () => env.authenticatedContext('guest', { firebase: { sign_in_provider: 'anonymous' } }).firestore() as unknown as Firestore;
+  const googleDb = (uid = 'goog') => env.authenticatedContext(uid, { firebase: { sign_in_provider: 'google.com' } }).firestore() as unknown as Firestore;
+  const group = (db: Firestore) => doc(db, 'groups', MID);
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'groups', MID), {
+        id: MID, name: 'Trip', members: ['guest', 'alice'], admins: ['guest'], createdBy: 'guest',
+        memberNames: { guest: 'Pupun', alice: 'Alice' }, participants: [], participantIds: [], createdAt: '',
+      });
+      await setDoc(doc(db, 'groups', MID, 'expenses', 'x1'), {
+        id: 'x1', groupId: MID, description: 'Taxi', amount: 30, paidBy: 'guest',
+        splits: [{ userId: 'guest', amount: 15 }, { userId: 'alice', amount: 15 }], createdBy: 'guest', createdAt: '',
+      });
+    });
+  });
+  const consent = (db: Firestore, extra: Record<string, unknown> = {}) =>
+    updateDoc(group(db), { members: arrayUnion('goog'), 'memberNames.goog': 'Pupun', 'pendingMoves.guest': 'goog', ...extra });
+  const move = (db: Firestore, over: Record<string, unknown> = {}) =>
+    updateDoc(group(db), { members: ['alice', 'goog'], admins: ['goog'], 'claims.guest': 'goog', 'pendingMoves.guest': deleteField(), ...over });
+
+  it('lets the Google account consent, then the guest hand its place over', async () => {
+    await assertSucceeds(consent(googleDb()));
+    await assertSucceeds(move(guestDb()));
+    // The moved account can edit what the guest added; another member can't
+    await assertSucceeds(updateDoc(doc(googleDb(), 'groups', MID, 'expenses', 'x1'),
+      { description: 'Taxi home', editedBy: 'goog', editedAt: serverTimestamp() }));
+  });
+
+  it('only accepts consent for oneself, for a member', async () => {
+    await assertFails(updateDoc(group(googleDb()), { members: arrayUnion('goog'), 'memberNames.goog': 'P', 'pendingMoves.guest': 'alice' }));
+    await assertFails(updateDoc(group(googleDb()), { members: arrayUnion('goog'), 'memberNames.goog': 'P', 'pendingMoves.nobody': 'goog' }));
+    await assertSucceeds(updateDoc(group(googleDb('alice')), { 'pendingMoves.guest': 'alice' })); // a member already in the group
+  });
+
+  it('never moves a guest into someone who did not consent', async () => {
+    await assertFails(move(guestDb(), { members: ['alice'], admins: ['alice'], 'claims.guest': 'alice' }));
+    await assertSucceeds(consent(googleDb()));
+    await assertFails(move(guestDb(), { members: ['goog'], admins: ['alice'], 'claims.guest': 'alice' }));
+  });
+
+  it('is only for guests, and hands the admin role on', async () => {
+    await assertSucceeds(consent(googleDb()));
+    // A Google account can't use it to give away its own place
+    await env.withSecurityRulesDisabled(async ctx => {
+      await updateDoc(doc(ctx.firestore(), 'groups', MID), { 'pendingMoves.alice': 'goog' });
+    });
+    await assertFails(updateDoc(group(googleDb('alice')),
+      { members: ['guest', 'goog'], 'claims.alice': 'goog', 'pendingMoves.alice': deleteField() }));
+    // The guest admin must hand the role to the account it moves into
+    await assertFails(move(guestDb(), { admins: ['guest'] }));
+    await assertFails(move(guestDb(), { admins: ['alice'] }));
+    await assertSucceeds(move(guestDb()));
+  });
+
+  it('never lets an admin claim a member identity for someone else', async () => {
+    // The guest is this group's admin: the admin path must not do a move without consent
+    await assertFails(updateDoc(group(guestDb()), { members: ['alice'], admins: ['alice'], 'claims.guest': 'alice' }));
+    await assertFails(updateDoc(group(guestDb()), { 'claims.alice': 'guest' }));
+  });
+
+  it('keeps the old rules for everyone else', async () => {
+    await assertFails(updateDoc(doc(googleDb('bob'), 'groups', MID, 'expenses', 'x1'),
+      { description: 'Mine now', editedBy: 'bob', editedAt: serverTimestamp() }));
+  });
+});

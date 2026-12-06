@@ -13,6 +13,7 @@ import { calculateBalances, isSettled, validateExpense } from '../lib/settlement
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
 import { initialStatus } from '../lib/payments';
 import { ledger } from '../lib/ledger';
+import { ListenRetry } from '../lib/listenRetry';
 import { isReceiptKey, newReceiptKey } from '../lib/receipts/key';
 import { DEFAULT_CURRENCY, currencyDigits } from '../lib/money';
 import { readGroup, MAX_ACTIVITY_STEP } from '../lib/activity';
@@ -138,6 +139,8 @@ interface GroupContextType {
   expenses: Expense[];
   settlementRecords: SettlementRecord[];
   loading: boolean;
+  /** The server has answered for this account's groups (not just the local cache) */
+  groupsFromServer: boolean;
   isAdmin: boolean;
   isMember: boolean;
   createGroup: (name: string, participants?: { id: string; name: string }[], currency?: string) => Promise<string>;
@@ -174,7 +177,7 @@ interface GroupContextType {
 
 const GroupContext = createContext<GroupContextType>({
   groups: [], currentGroup: null, currentGroupStatus: 'idle', setCurrentGroupId: () => {},
-  expenses: [], settlementRecords: [], loading: true, isAdmin: false, isMember: false,
+  expenses: [], settlementRecords: [], loading: true, groupsFromServer: false, isAdmin: false, isMember: false,
   payIds: {},
   payIdChangedAt: {},
   createGroup: async () => '',
@@ -202,7 +205,7 @@ export const useGroup = () => useContext(GroupContext);
 // ─── Provider ────────────────────────────────────────────────────────────────
 
 export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, userName, hasDefaultName, updateUserName, upiId, upiIdChangedAt } = useAuth();
+  const { user, userName, hasDefaultName, updateUserName, upiId, upiIdChangedAt, accountSwitch } = useAuth();
   const { showToast } = useToast();
   const uid = user?.uid;
 
@@ -254,30 +257,44 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // ── Listen for user's groups ──────────────────────────────────────────────
+  // Right after switching accounts the first listen can be refused while
+  // Firestore catches up with the new sign-in: retry it (1 s, 2 s, 4 s…)
+  // instead of leaving Home empty until a restart. groupsFromServer says the
+  // server has answered for this account (AccountSwitchScene waits for it).
+  const [groupsFromServer, setGroupsFromServer] = useState(false);
+  // Bumped to listen again: always a new value, so React never skips it
+  const [groupsRetry, setGroupsRetry] = useState(0);
+  const groupsListenRetry = useRef(new ListenRetry());
   useEffect(() => {
+    const attempt = groupsListenRetry.current.attemptFor(uid ?? null);
     // Always reset on account change so one user never sees another's groups
     if (!uid) {
       setGroups([]);
       groupsRef.current = [];
       setLoading(false);
+      setGroupsFromServer(false);
       return;
     }
 
-    const saved = lsGet<Group>(groupsLsKey(uid));
-    setGroups(saved);
-    groupsRef.current = saved;
-    setLoading(saved.length === 0 && isFirebaseConfigured);
+    if (attempt === 0) {
+      const saved = lsGet<Group>(groupsLsKey(uid));
+      setGroups(saved);
+      groupsRef.current = saved;
+      setLoading(saved.length === 0 && isFirebaseConfigured);
+      setGroupsFromServer(false);
+    }
 
     if (!isFirebaseConfigured) return;
 
     // Until the server has answered once, there's nothing to show yet: say so
     // (the loader) instead of showing "No groups yet" and then the groups
     // popping in. Offline, or if the server takes too long, stop waiting.
-    let waiting = saved.length === 0;
+    let waiting = groupsRef.current.length === 0;
     const stopWaiting = () => { waiting = false; setLoading(false); };
     const giveUp = setTimeout(stopWaiting, GROUPS_WAIT_MS);
     const onOffline = () => { if (waiting) stopWaiting(); };
     window.addEventListener('offline', onOffline);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     const q = query(collection(db, 'groups'), where('members', 'array-contains', uid));
     const unsub = onSnapshot(
@@ -292,6 +309,8 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (waiting && !navigator.onLine) stopWaiting();
           return;
         }
+        groupsListenRetry.current.answered(!snapshot.metadata.fromCache);
+        if (!snapshot.metadata.fromCache) setGroupsFromServer(true);
         // Nothing changed but the metadata, and we're not waiting on it
         if (!waiting && snapshot.docChanges().length === 0) return;
         const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
@@ -302,18 +321,22 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       (err) => {
         console.error('[Splitr] groups listener failed', err);
-        stopWaiting();
+        const delay = groupsListenRetry.current.failed();
+        if (delay === null) stopWaiting();
+        else retryTimer = setTimeout(() => setGroupsRetry(n => n + 1), delay);
       },
     );
     return () => {
       unsub();
       clearTimeout(giveUp);
+      clearTimeout(retryTimer);
       window.removeEventListener('offline', onOffline);
     };
-  }, [uid]);
+  }, [uid, groupsRetry]);
 
-  // The first load on this device (nothing saved yet) shows the app's loader
-  useLoadingScreen(!!uid && loading && groups.length === 0, 'Loading your groups');
+  // The first load on this device (nothing saved yet) shows the app's loader,
+  // except while AccountSwitchScene is telling that story itself
+  useLoadingScreen(!!uid && loading && groups.length === 0 && !accountSwitch, 'Loading your groups');
 
   // ── Listen for the current group doc ──────────────────────────────────────
   useEffect(() => {
@@ -952,7 +975,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <GroupContext.Provider value={{
       groups, currentGroup, currentGroupStatus, setCurrentGroupId,
       expenses: resolved.expenses, settlementRecords: resolved.settlements,
-      loading, isAdmin, isMember,
+      loading, groupsFromServer, isAdmin, isMember,
       createGroup, joinGroup, claimParticipant, unlinkClaim, receiptKey,
       addExpense, updateExpense, deleteExpense, undoDeleteExpense, recordSettlements, decidePayment,
       promoteToAdmin, demoteAdmin, deleteGroup, leaveGroup,
