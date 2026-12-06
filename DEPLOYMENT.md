@@ -230,6 +230,23 @@ Splitr can also be used from Claude, ChatGPT and other AI assistants through a s
 
 ---
 
+## Visit statistics (optional)
+
+`stats/` is a small Cloudflare Worker that counts visits to the website and the app and shows them on a password-protected dashboard. It uses no cookies and stores no IP addresses: a visitor is a hash that changes every day. It runs on the free Workers and D1 plans.
+
+```bash
+cd stats && npm install
+npx wrangler d1 create splitr-stats        # paste the database_id into wrangler.jsonc
+npx wrangler d1 execute splitr-stats --remote --file schema.sql
+npx wrangler secret put DASH_PASSWORD      # the dashboard password
+openssl rand -base64 32 | npx wrangler secret put SESSION_KEY
+npx wrangler deploy
+```
+
+Then set the repository variable `VITE_STATS_URL` to the worker's address so the deployed app sends visits, and list the website and app addresses in `ORIGINS` in `wrangler.jsonc`. Raw events are kept for 7 days. A nightly job folds them into daily totals, which are kept.
+
+---
+
 ## Alternatives considered
 
 - **Vercel / Netlify / Cloudflare Pages** could host the website for free too, but you'd still need Firebase for login and the database. Hosting on Firebase keeps everything in one console, and serving the sign-in handler from the same domain makes Google sign-in more reliable on iPhones.
