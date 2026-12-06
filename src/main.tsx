@@ -4,7 +4,10 @@ import '@fontsource-variable/inter'
 import './index.css'
 import App from './App.tsx'
 import { applyTheme, watchSystemTheme } from './lib/theme'
+import { noteAndroidApp } from './lib/platform'
 
+// Before the router reads the address: notes the Android app and drops ?source
+noteAndroidApp()
 applyTheme()
 watchSystemTheme()
 

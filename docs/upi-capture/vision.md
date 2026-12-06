@@ -26,7 +26,7 @@ People pay friends and shops in PhonePe, Paytm, BHIM, super.money and Google Pay
 - **No automatic saving.** A receipt only ever fills in a form that you confirm.
 - No uploading of receipt images or text, ever, and no server-side OCR.
 - No storing of bank account digits, UPI IDs from receipts, or raw receipt text.
-- No native Android app for now (see the Decision log for when to reconsider).
+- A thin Android app only (a wrapper around the website, `android/`), for opening UPI apps and saving the payment QR; everything else stays on the web (Decision log, 7 Dec 2026).
 
 ## 5. Principles (in priority order when they conflict)
 
@@ -124,6 +124,7 @@ People pay friends and shops in PhonePe, Paytm, BHIM, super.money and Google Pay
 | 2026-12-05 | A shared receipt suggests a group: the rupee group you've added the most expenses to lately (on this phone), with "Choose another group" for the rest | One tap for the usual case. "Lately" halves every 30 days, so an old trip doesn't stay first; only a rupee group is suggested, since the amount is in rupees. |
 | 2026-12-07 | Pay & split shows a QR (upi://pay details) that the payer's own UPI app scans, instead of opening the UPI app with a link. The payee can also show the QR. | NPCI OC 76A (in force 1 Apr 2024) and the UPI Consolidated Circular (18 Sep 2026, clause 7.9) bar P2P intent: apps declined the link after the PIN. Scanning is the UPI app's own flow, so the UPI ID and amount still fill in without typing. A shared or saved QR may be capped at ₹2,000; the sheet says so and offers the UPI ID as a fallback. |
 | 2026-12-07 | The pay sheet saves the QR and opens a UPI app (Android's own list of installed UPI apps, from a `upi://pay` link with no payee or amount), with Splitr's list of 47 apps as a backup | Sharing the QR image didn't reach UPI apps (phone test). A web page can't see installed apps, so Android's chooser is the only way to show just those. With no payee or amount the link can't become a payment; how each app treats it is still to be checked on a phone. |
+| 2026-12-07 | A thin Android app (Trusted Web Activity, `android/`, package `money.splitr.app`) after all, with one native screen for paying; iPhones keep the website, with Save QR going to Photos and buttons for the main UPI apps | Phone test: opened without a payment, PhonePe, Paytm, BHIM and super.money all show an error, and Splitr's list could only reach their Play Store pages. Only an app can see which UPI apps are installed and open them cleanly, and it can replace old QRs in Photos. The payment itself still goes by QR: NPCI's rule applies to apps too. Reverses "no native app for now" (§4). |
 | Reconsider | A native Android app | Only if we later want a Quick Settings tile or a feature the web can't do. |
 
 ## 13. Open questions
