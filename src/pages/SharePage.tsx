@@ -16,6 +16,13 @@ const APP_NAMES: Record<ReceiptApp, string> = {
   phonepe: 'PhonePe', bhim: 'BHIM', supermoney: 'super.money', paytm: 'Paytm', gpay: 'Google Pay',
 };
 
+// Receipts that are not a payment you made: nothing is filled in from them
+const NOT_PAID: Record<NonNullable<ParsedReceipt['notPaid']>, string> = {
+  failed: 'This payment failed, so no money left your account. Nothing was filled in.',
+  pending: 'This payment is still pending. Add it once it’s successful, or type it in yourself.',
+  received: 'This is money you received, not a payment you made. Nothing was filled in.',
+};
+
 type Loaded = { parsed: ParsedReceipt; receipt?: SharedReceipt; rejected?: ShareMeta['rejected'] } | null;
 
 // One load per share, so React's double effect in development doesn't read a
@@ -45,7 +52,8 @@ async function load(id: string): Promise<Loaded> {
   }
   // The reference stays in memory: it's hashed with the chosen group's key
   // (lib/receipts/key.ts), and only that hash is ever saved
-  const receipt: SharedReceipt | undefined = parsed.ref ? { app: parsed.app ?? 'other', ref: parsed.ref } : undefined;
+  // A failed, pending or incoming payment is not this receipt's expense: no reference to keep
+  const receipt: SharedReceipt | undefined = parsed.ref && !parsed.notPaid ? { app: parsed.app ?? 'other', ref: parsed.ref } : undefined;
   return { parsed, receipt, rejected: meta.rejected };
 }
 
@@ -128,6 +136,11 @@ export const SharePage: React.FC = () => {
                 {parsed?.payee ?? <span className="font-normal text-gray-400">Not read: you’ll type it</span>}
               </dd>
             </dl>
+            {parsed?.notPaid && (
+              <p className="text-sm text-amber-700 dark:text-amber-300" role="status">
+                {NOT_PAID[parsed.notPaid]}
+              </p>
+            )}
             {result.rejected && (
               <p className="text-sm text-amber-700 dark:text-amber-300">
                 {result.rejected === 'size' ? 'The image was too big to read (over 10 MB).' : 'That file isn’t a receipt image, so it wasn’t read.'}
