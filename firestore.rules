@@ -6,6 +6,7 @@ rules_version = '2';
 //   users/{uid}                          own profile, contacts, pinned groups, seen activity
 //   groups/{gid}                         members[], admins[], memberNames{}, participants[], activity{}
 //   groups/{gid}/expenses/{id}
+//   groups/{gid}/labels/{id}             custom labels the group made up (members only)
 //   groups/{gid}/settlements/{id}
 //   users/{uid}/places/{placeKey}        own remembered names and labels per place
 //   users/{uid}/private/{keys,names}     own place secret, own last typed names
@@ -232,6 +233,29 @@ service cloud.firestore {
         && (!('categorySource' in d) || d.categorySource in ['picked', 'suggested', 'guessed']);
     }
 
+    // Optional: the expense uses one of the group's custom labels. `category`
+    // stays the built-in label it is based on. Shape only here; validLabelRef
+    // also checks the label exists.
+    function validLabelIdValue(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+    function validLabelId(d) {
+      return !('labelId' in d) || validLabelIdValue(d.labelId);
+    }
+    function validLabelRef(gid, d) {
+      return !('labelId' in d)
+        || (validLabelIdValue(d.labelId)
+            && exists(/databases/$(database)/documents/groups/$(gid)/labels/$(d.labelId)));
+    }
+
+    // A custom label's fields (the exact set of keys is checked by the caller)
+    function validLabelDoc(d) {
+      return d.name is string && d.name.trim().size() > 0 && d.name.size() <= 24 && d.name == d.name.trim()
+        && d.emoji is string && d.emoji.size() > 0 && d.emoji.size() <= 16
+        && d.color in ['orange', 'purple', 'brown', 'green', 'blue', 'coral', 'sky', 'indigo', 'teal', 'yellow', 'pink', 'red', 'gray']
+        && validCategoryValue(d.base);
+    }
+
     // Optional: receipt expenses carry the place's key, an HMAC made with the
     // adder's own secret (users/{uid}/private/keys). It means nothing to
     // anyone else in the group.
@@ -337,12 +361,20 @@ service cloud.firestore {
       allow read, delete: if signedIn() && request.auth.uid == userId;
       allow create, update: if signedIn() && request.auth.uid == userId
         && placeKey.matches('^[0-9a-f]{64}$')
-        && request.resource.data.keys().hasOnly(['names', 'label', 'at'])
+        && request.resource.data.keys().hasOnly(['names', 'label', 'labelId', 'labelGroup', 'at'])
         && request.resource.data.keys().hasAll(['names', 'at'])
         && request.resource.data.names is list
         && request.resource.data.names.size() <= 8
         && request.resource.data.at is number
-        && validCategoryValue(request.resource.data.get('label', 'other'));
+        && validCategoryValue(request.resource.data.get('label', 'other'))
+        // A custom label of one group, kept next to its built-in base: both or neither
+        && (request.resource.data.keys().hasAny(['labelId', 'labelGroup'])
+          ? (request.resource.data.keys().hasAll(['label', 'labelId', 'labelGroup'])
+             && request.resource.data.labelId is string
+             && request.resource.data.labelId.matches('^[A-Za-z0-9_-]{1,64}$')
+             && request.resource.data.labelGroup is string
+             && request.resource.data.labelGroup.matches('^[A-Za-z0-9_-]{1,64}$'))
+          : true);
     }
     match /users/{userId}/private/{doc} {
       allow read: if signedIn() && request.auth.uid == userId;
@@ -463,13 +495,14 @@ service cloud.firestore {
         allow read: if isMemberOf(groupAt(gid));
 
         allow create: if isMemberOf(groupAt(gid))
-          && request.resource.data.keys().hasOnly(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'category', 'categorySource', 'placeKey', 'createdBy', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'category', 'categorySource', 'labelId', 'placeKey', 'createdBy', 'createdAt'])
           && request.resource.data.keys().hasAll(['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'createdBy', 'createdAt'])
           && request.resource.data.id == expenseId
           && request.resource.data.groupId == gid
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.createdAt is string
           && validExpense(request.resource.data)
+          && validLabelRef(gid, request.resource.data)
           && isKnownPerson(groupAt(gid), request.resource.data.paidBy);
 
         // The person who added it, or an admin, can fix it. Who added it and
@@ -477,14 +510,45 @@ service cloud.firestore {
         allow update: if isMemberOf(groupAt(gid))
           && (isMeOrMovedMe(groupAt(gid), resource.data.get('createdBy', '')) || isAdminOf(groupAt(gid)))
           && request.resource.data.keys().hasOnly(
-               ['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'category', 'categorySource', 'placeKey', 'createdBy', 'createdAt', 'editedBy', 'editedAt'])
+               ['id', 'groupId', 'description', 'amount', 'paidBy', 'splits', 'split', 'source', 'category', 'categorySource', 'labelId', 'placeKey', 'createdBy', 'createdAt', 'editedBy', 'editedAt'])
           // Where it came from is set once, when it's added
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'groupId', 'createdBy', 'createdAt', 'source', 'placeKey'])
           && request.resource.data.editedBy == request.auth.uid
           && request.resource.data.editedAt == request.time
           && validExpense(request.resource.data)
+          // A label since deleted stays on the expense until someone picks another
+          && (request.resource.data.get('labelId', null) == resource.data.get('labelId', null)
+              ? validLabelId(request.resource.data)
+              : validLabelRef(gid, request.resource.data))
           && isKnownPerson(groupAt(gid), request.resource.data.paidBy);
         allow delete: if canPurge(groupAt(gid));
+      }
+
+      // ── Custom labels ─────────────────────────────────────────────────────
+      // Names, emoji and colours the group made up for its expenses. Members
+      // only, like expenses (the group doc itself is readable with the code).
+      // Anyone in the group can add one; its creator and the admins can
+      // rename, recolour or delete it. `base` is the built-in label its
+      // expenses count as, and never changes. Same lists: src/types
+      // (EXPENSE_CATEGORIES, LABEL_COLOR_IDS), limits in src/lib/customLabels.ts.
+      match /labels/{labelId} {
+        allow read: if isMemberOf(groupAt(gid));
+
+        allow create: if isMemberOf(groupAt(gid))
+          && validLabelIdValue(labelId)
+          && hasExactly(['name', 'emoji', 'color', 'base', 'createdBy', 'createdAt'])
+          && validLabelDoc(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if isMemberOf(groupAt(gid))
+          && (isMeOrMovedMe(groupAt(gid), resource.data.createdBy) || isAdminOf(groupAt(gid)))
+          && hasExactly(['name', 'emoji', 'color', 'base', 'createdBy', 'createdAt'])
+          && validLabelDoc(request.resource.data)
+          && changedKeys().hasOnly(['name', 'emoji', 'color']);
+
+        allow delete: if isMemberOf(groupAt(gid))
+          && (isMeOrMovedMe(groupAt(gid), resource.data.createdBy) || isAdminOf(groupAt(gid)) || canPurge(groupAt(gid)));
       }
 
       // ── UPI IDs for Pay & split ───────────────────────────────────────────

@@ -1,12 +1,16 @@
 import React from 'react';
 import { Check, MoreHorizontal } from 'lucide-react';
 import type { Expense } from '../types';
-import { expenseCategory, myImpact } from '../lib/expenseFeed';
-import { CATEGORY_LOOK } from '../lib/categoryLook';
+import { myImpact } from '../lib/expenseFeed';
+import { CATEGORY_LOOK, LABEL_COLORS } from '../lib/categoryLook';
+import { resolveLabel } from '../lib/customLabels';
+import type { CustomLabel } from '../types';
 import { useLongPress } from './useLongPress';
 
 type Props = {
   expense: Expense;
+  /** The group's custom labels by id, to show the expense's own label */
+  labels?: ReadonlyMap<string, CustomLabel>;
   uid: string | undefined;
   payerName: string;
   money: (n: number) => string;
@@ -21,9 +25,11 @@ type Props = {
   onActions: () => void;
 };
 
-export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, settled, notCounted = false, date, hasActions, onOpen, onActions }) => {
+export const ExpenseRow: React.FC<Props> = ({ expense, labels, uid, payerName, money, settled, notCounted = false, date, hasActions, onOpen, onActions }) => {
   const { consumeLongPress, handlers } = useLongPress(onActions);
-  const { icon: Icon, tint } = CATEGORY_LOOK[expense.category ?? expenseCategory(expense.description)];
+  const shown = resolveLabel(expense, labels);
+  const { icon: Icon, tint: builtInTint } = CATEGORY_LOOK[shown.category];
+  const tint = shown.custom ? LABEL_COLORS[shown.custom.color].tint : builtInTint;
   const impact = myImpact(expense, uid);
   const paidByMe = expense.paidBy === uid;
 
@@ -44,11 +50,13 @@ export const ExpenseRow: React.FC<Props> = ({ expense, uid, payerName, money, se
         type="button"
         {...(hasActions ? handlers : {})}
         onClick={() => { if (!consumeLongPress()) onOpen(); }}
-        aria-label={`${expense.description}. ${date ? `${date}. ` : ''}${subtitle}. ${side.label}${side.amount ? ` ${side.amount}` : ''}${expense.editedBy ? '. Edited' : ''}${settled ? '. Settled' : ''}${notCounted ? '. Not counted: the shares don\'t add up, or it names someone outside the group' : ''}`}
+        aria-label={`${expense.description}. ${shown.custom ? `${shown.custom.name}. ` : ''}${date ? `${date}. ` : ''}${subtitle}. ${side.label}${side.amount ? ` ${side.amount}` : ''}${expense.editedBy ? '. Edited' : ''}${settled ? '. Settled' : ''}${notCounted ? '. Not counted: the shares don\'t add up, or it names someone outside the group' : ''}`}
         className="w-full text-left flex items-center gap-3 pl-4 select-none [-webkit-touch-callout:none] hover:bg-gray-50 active:bg-gray-100 transition-colors focus-visible:outline-none focus-visible:bg-gray-50"
       >
         <span aria-hidden="true" className={`relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tint}`}>
-          <Icon className="w-5 h-5" strokeWidth={2} />
+          {shown.custom
+            ? <span className="text-xl leading-none">{shown.custom.emoji}</span>
+            : <Icon className="w-5 h-5" strokeWidth={2} />}
           {settled && (
             <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-green-500 ring-2 ring-surface flex items-center justify-center">
               <Check className="w-2.5 h-2.5 text-white" strokeWidth={4} />

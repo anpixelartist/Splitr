@@ -777,6 +777,125 @@ describe('moving a guest into a Google account', () => {
 });
 
 
+describe('custom labels', () => {
+  const lab = (by: string, extra: Record<string, unknown> = {}) => ({
+    name: 'Pets', emoji: '🐶', color: 'orange', base: 'health', createdBy: by, createdAt: serverTimestamp(), ...extra,
+  });
+  const ref = (uid: string, id = 'l1') => doc(as(uid), 'groups', GID, 'labels', id);
+  const seed = () => env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'groups', GID, 'labels', 'l1'), { ...lab('bob'), createdAt: new Date() });
+  });
+
+  it('is readable by members only', async () => {
+    await seed();
+    await assertSucceeds(getDoc(ref('bob')));
+    await assertSucceeds(getDocs(collection(as('alice'), 'groups', GID, 'labels')));
+    await assertFails(getDoc(ref('dave')));
+    await assertFails(getDocs(collection(as('dave'), 'groups', GID, 'labels')));
+    await assertFails(getDoc(doc(anon(), 'groups', GID, 'labels', 'l1')));
+  });
+
+  it('lets any member add one, stamped with themselves and the server time', async () => {
+    await assertSucceeds(setDoc(ref('bob'), lab('bob')));
+    await assertSucceeds(setDoc(ref('alice', 'l2'), lab('alice', { name: 'Party', emoji: '🎉', color: 'gray', base: 'other' })));
+    await assertFails(setDoc(ref('dave', 'l3'), lab('dave')));                        // not a member
+    await assertFails(setDoc(ref('bob', 'l4'), lab('alice')));                        // not by someone else
+    await assertFails(setDoc(ref('bob', 'l5'), lab('bob', { createdAt: new Date() })));  // the server's time only
+  });
+
+  it('checks every field', async () => {
+    const add = (extra: Record<string, unknown>, id = 'x1') => setDoc(ref('bob', id), lab('bob', extra));
+    await assertSucceeds(add({ name: 'x'.repeat(24) }));
+    await assertFails(add({ name: '' }, 'x2'));
+    await assertFails(add({ name: '   ' }, 'x3'));
+    await assertFails(add({ name: ' Pets' }, 'x4'));                                  // trimmed
+    await assertFails(add({ name: 'x'.repeat(25) }, 'x5'));
+    await assertFails(add({ name: 7 }, 'x6'));
+    await assertFails(add({ emoji: '' }, 'x7'));
+    await assertFails(add({ emoji: '🐶'.repeat(9) }, 'x8'));
+    await assertFails(add({ color: 'mauve' }, 'x9'));
+    await assertFails(add({ color: '#ff0000' }, 'x10'));
+    await assertFails(add({ base: 'crypto' }, 'x11'));
+    await assertFails(add({ base: 'Food' }, 'x12'));
+    await assertFails(add({ junk: 1 }, 'x13'));                                       // no other fields
+    await assertFails(setDoc(ref('bob', 'bad id'), lab('bob')));
+    await assertFails(setDoc(ref('bob', 'x'.repeat(65)), lab('bob')));
+    const { base: _b, ...noBase } = lab('bob');
+    void _b;
+    await assertFails(setDoc(ref('bob', 'x14'), noBase));
+  });
+
+  it('can be changed by its creator or an admin only, and only name, emoji and colour', async () => {
+    await seed();
+    await assertSucceeds(updateDoc(ref('bob'), { name: 'Pet stuff', color: 'blue', emoji: '🐱' }));
+    await assertSucceeds(updateDoc(ref('alice'), { name: 'Animals' }));               // admin
+    await assertFails(updateDoc(ref('dave'), { name: 'Hacked' }));
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'groups', GID), { ...baseGroup, members: ['alice', 'bob', 'carl'] });
+    });
+    await assertFails(updateDoc(ref('carl'), { name: 'Mine now' }));                  // a member, not the creator
+    await assertFails(updateDoc(ref('bob'), { base: 'food' }));
+    await assertFails(updateDoc(ref('bob'), { createdBy: 'alice' }));
+    await assertFails(updateDoc(ref('bob'), { createdAt: serverTimestamp() }));
+    await assertFails(updateDoc(ref('bob'), { color: 'mauve' }));
+    await assertFails(updateDoc(ref('bob'), { name: '' }));
+    await assertFails(updateDoc(ref('bob'), { extra: 1 }));
+  });
+
+  it('can be deleted by its creator or an admin only', async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), 'groups', GID), { ...baseGroup, members: ['alice', 'bob', 'carl'] });
+    });
+    await assertFails(deleteDoc(ref('carl')));
+    await assertFails(deleteDoc(ref('dave')));
+    await assertSucceeds(deleteDoc(ref('bob')));
+    await seed();
+    await assertSucceeds(deleteDoc(ref('alice')));
+  });
+
+  describe('on expenses', () => {
+    const add = (id: string, extra: Record<string, unknown>) =>
+      setDoc(doc(as('bob'), 'groups', GID, 'expenses', id), { ...expense(id, 'bob'), ...extra });
+    const edit = (uid: string, id: string, changes: Record<string, unknown>) =>
+      updateDoc(doc(as(uid), 'groups', GID, 'expenses', id), { ...changes, editedBy: uid, editedAt: serverTimestamp() });
+
+    it('needs the label to exist in this group', async () => {
+      await seed();
+      await assertSucceeds(add('k1', { category: 'health', categorySource: 'picked', labelId: 'l1' }));
+      await assertSucceeds(add('k2', { category: 'health' }));                        // without one, as before
+      await assertFails(add('k3', { category: 'health', labelId: 'nope' }));
+      await assertFails(add('k4', { category: 'health', labelId: '../x' }));
+      await assertFails(add('k5', { category: 'health', labelId: 5 }));
+      await assertFails(add('k6', { category: 'health', labelId: '' }));
+      // a label of another group does not count
+      await env.withSecurityRulesDisabled(async ctx => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'groups', 'OTHER1'), { ...baseGroup, id: 'OTHER1' });
+        await setDoc(doc(db, 'groups', 'OTHER1', 'labels', 'o1'), { ...lab('bob'), createdAt: new Date() });
+      });
+      await assertFails(add('k7', { category: 'health', labelId: 'o1' }));
+    });
+
+    it('can be changed on an edit, to a label that exists', async () => {
+      await seed();
+      await add('k1', { category: 'health', labelId: 'l1' });
+      await assertSucceeds(edit('bob', 'k1', { category: 'food', labelId: deleteField() }));
+      await assertSucceeds(edit('bob', 'k1', { category: 'health', labelId: 'l1' }));
+      await assertFails(edit('bob', 'k1', { labelId: 'nope' }));
+    });
+
+    it('keeps an expense editable after its label was deleted, until another is chosen', async () => {
+      await seed();
+      await add('k1', { category: 'health', labelId: 'l1' });
+      await deleteDoc(ref('bob'));
+      await assertSucceeds(edit('bob', 'k1', { amount: 31 }));                        // untouched label
+      await assertSucceeds(edit('alice', 'k1', { description: 'Vet' }));
+      await assertFails(edit('bob', 'k1', { labelId: 'l2' }));                        // another one must exist
+    });
+  });
+});
+
 describe('remembered names and labels', () => {
   const KEY = 'c'.repeat(64);
   const place = { names: [{ name: 'Chai', count: 2, at: 1, amount: 20, label: 'coffee' }], label: 'coffee', at: 1 };
@@ -804,6 +923,18 @@ describe('remembered names and labels', () => {
     await assertFails(setDoc(placeDoc('alice'), { names: place.names }));                 // time is required
     await assertSucceeds(setDoc(placeDoc('alice'), { names: [], at: 5 }));
     await assertSucceeds(setDoc(placeDoc('alice'), { ...place, names: Array.from({ length: 8 }, (_, i) => ({ name: `n${i}` })) }));
+  });
+
+  it('can keep a custom label of one group next to its built-in base', async () => {
+    const custom = { ...place, labelId: 'l1', labelGroup: GID };
+    await assertSucceeds(setDoc(placeDoc('alice'), custom));
+    await assertSucceeds(setDoc(placeDoc('alice'), place));                               // older shape
+    await assertFails(setDoc(placeDoc('alice'), { ...place, labelId: 'l1' }));            // both or neither
+    await assertFails(setDoc(placeDoc('alice'), { ...place, labelGroup: GID }));
+    await assertFails(setDoc(placeDoc('alice'), { names: [], at: 1, labelId: 'l1', labelGroup: GID })); // needs the base
+    await assertFails(setDoc(placeDoc('alice'), { ...custom, labelId: 'bad id!' }));
+    await assertFails(setDoc(placeDoc('alice'), { ...custom, labelGroup: 7 }));
+    await assertFails(setDoc(placeDoc('alice'), { ...custom, labelId: 'x'.repeat(65) }));
   });
 
   it('lets a person make their place secret once, and never change it', async () => {

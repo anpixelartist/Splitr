@@ -3,7 +3,7 @@ import { db, isFirebaseConfigured } from '../firebase/config';
 import { hmacHex, isReceiptKey, newReceiptKey } from './receipts/key';
 import {
   parsePlace, parseTypedNames, placeIdOf, recordPlaceName, rememberTyped,
-  type Place, type TypedName,
+  type Place, type RememberedCustom, type TypedName,
 } from './places';
 import type { ExpenseCategory } from '../types';
 
@@ -68,6 +68,8 @@ export type Learned = {
   name: string;
   amount: number;
   label: ExpenseCategory;
+  /** The label was one of the group's custom labels (`label` is its base) */
+  custom?: RememberedCustom;
   /** Editing: the name the expense was saved with before */
   replacing?: string;
 };
@@ -79,11 +81,11 @@ export async function learn(uid: string, l: Learned): Promise<void> {
   try {
     if (l.placeKey) {
       const place = await loadPlace(uid, l.placeKey);
-      const next = recordPlaceName(place, { name: l.name, amount: l.amount, label: l.label, now }, l.replacing);
+      const next = recordPlaceName(place, { name: l.name, amount: l.amount, label: l.label, now, ...l.custom }, l.replacing);
       await setDoc(placeDoc(uid, l.placeKey), next);
     }
     const entries = await loadTypedNames(uid);
-    await setDoc(namesDoc(uid), { entries: rememberTyped(entries, l.name, l.label, now) });
+    await setDoc(namesDoc(uid), { entries: rememberTyped(entries, l.name, l.label, now, l.custom) });
   } catch { /* offline with nothing cached, or signed out */ }
 }
 
