@@ -25,7 +25,7 @@ People pay friends and shops in PhonePe, Paytm, BHIM, super.money and Google Pay
 - Not an expense tracker of all your spending. We keep no payment history beyond the expenses you choose to save.
 - **No automatic saving.** A receipt only ever fills in a form that you confirm.
 - No uploading of receipt images or text, ever, and no server-side OCR.
-- No storing of bank account digits, UPI IDs from receipts, or raw receipt text.
+- No storing of bank account digits, raw receipt text, or UPI IDs or payee names from receipts in the clear. The one exception (Decision log, 6 Dec 2026): a place key, an HMAC of the payee's ID with a secret only the user holds, kept in their private data (`users/{uid}/places`) to remember the names and label they used there.
 - A thin Android app only (a wrapper around the website, `android/`), for opening UPI apps and saving the payment QR; everything else stays on the web (Decision log, 7 Dec 2026).
 
 ## 5. Principles (in priority order when they conflict)

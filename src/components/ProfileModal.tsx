@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Pencil, Check, Trash2, Plus, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera, ChevronRight, ArrowLeft, IndianRupee, Palette, Users, Fingerprint, ShieldCheck } from 'lucide-react';
+import { X, Pencil, Check, Trash2, Plus, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera, ChevronRight, ArrowLeft, IndianRupee, Palette, Users, Fingerprint, ShieldCheck, Eraser } from 'lucide-react';
 import { shrinkPhoto } from '../lib/avatar';
 import { APP_LOCK_CHANGED, canLock, disableLock, enableLock, lockFor, unlock } from '../lib/appLock';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getThemePref, setThemePref, type ThemePref } from '../lib/theme';
 import { maskUpiId, normaliseUpiId } from '../lib/upi';
+import { clearMemory } from '../lib/placeStore';
 
 const THEME_OPTIONS = [
   { value: 'system', label: 'System', Icon: Monitor },
@@ -24,8 +25,8 @@ const TITLES: Record<View, string> = {
 };
 
 /** One tappable row in a grouped list */
-const Row: React.FC<{ icon: React.ReactNode; label: string; value?: React.ReactNode; onClick: () => void; danger?: boolean }> =
-  ({ icon, label, value, onClick, danger }) => (
+const Row: React.FC<{ icon: React.ReactNode; label: string; value?: React.ReactNode; onClick: () => void; danger?: boolean; action?: boolean }> =
+  ({ icon, label, value, onClick, danger, action }) => (
     <button
       type="button"
       onClick={onClick}
@@ -34,7 +35,7 @@ const Row: React.FC<{ icon: React.ReactNode; label: string; value?: React.ReactN
       <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${danger ? 'bg-red-50' : 'bg-gray-100 text-gray-600'}`}>{icon}</span>
       <span className="flex-1 font-medium">{label}</span>
       {value !== undefined && <span className="text-sm text-gray-500 truncate max-w-[45%]">{value}</span>}
-      {!danger && <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" />}
+      {!danger && !action && <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" />}
     </button>
   );
 
@@ -116,6 +117,15 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
   };
 
   // Contacts
+  const clearNames = async () => {
+    if (!user || !window.confirm('Clear the names and labels Splitr remembers for you? Your expenses are not changed.')) return;
+    try {
+      await clearMemory(user.uid);
+      showToast('Name & label memory cleared');
+    } catch {
+      showToast('Couldn’t clear it. Check your connection and try again.');
+    }
+  };
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [upgradeAcknowledged, setUpgradeAcknowledged] = useState(false);
@@ -308,6 +318,9 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
                   value={THEME_OPTIONS.find(o => o.value === themePref)?.label}
                   onClick={() => setView('appearance')}
                 />
+                {!isLocalOnly && user && (
+                  <Row icon={<Eraser className="w-4 h-4" />} label="Clear name & label memory" action onClick={() => void clearNames()} />
+                )}
                 <Row
                   icon={<Users className="w-4 h-4" />}
                   label="Contacts"

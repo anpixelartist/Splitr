@@ -37,7 +37,16 @@ export async function readAndParse(
       stopped = 'failed';
     }
   }
-  // A failed, pending or incoming payment is not this receipt's expense: no reference to keep
-  const receipt: SharedReceipt | undefined = parsed.ref && !parsed.notPaid ? { app: parsed.app ?? 'other', ref: parsed.ref } : undefined;
+  // A failed, pending or incoming payment is not this receipt's expense: nothing to keep.
+  // The payee and UPI ID travel in memory only, for the name and label suggestions;
+  // they are only ever saved as a keyed hash (lib/places.ts)
+  const receipt: SharedReceipt | undefined = !parsed.notPaid && (parsed.ref || parsed.payee || parsed.upiId)
+    ? {
+      app: parsed.app ?? 'other',
+      ...(parsed.ref ? { ref: parsed.ref } : {}),
+      ...(parsed.payee ? { payee: parsed.payee } : {}),
+      ...(parsed.upiId ? { upiId: parsed.upiId } : {}),
+    }
+    : undefined;
   return { parsed, receipt, stopped };
 }
