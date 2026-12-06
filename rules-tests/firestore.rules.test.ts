@@ -832,4 +832,17 @@ describe('remembered names and labels', () => {
     await assertFails(setDoc(doc(as('alice'), 'users', 'alice', 'private', 'other'), { entries: [] }));
     await assertSucceeds(deleteDoc(names('alice')));
   });
+
+  it('records only the owner’s own opt-in, with the server’s time', async () => {
+    const consent = (uid: string) => doc(as(uid), 'users', uid, 'private', 'consent');
+    await assertSucceeds(setDoc(consent('alice'), { improveSuggestions: true, version: 1, at: serverTimestamp() }));
+    await assertSucceeds(setDoc(consent('alice'), { improveSuggestions: false, version: 1, at: serverTimestamp() }));
+    await assertSucceeds(getDoc(consent('alice')));
+    await assertFails(setDoc(consent('alice'), { improveSuggestions: true, version: 1, at: 5 }));             // a made-up time
+    await assertFails(setDoc(consent('alice'), { improveSuggestions: 'yes', version: 1, at: serverTimestamp() }));
+    await assertFails(setDoc(consent('alice'), { improveSuggestions: true, version: 0, at: serverTimestamp() }));
+    await assertFails(setDoc(consent('alice'), { improveSuggestions: true, version: 1, at: serverTimestamp(), extra: 1 }));
+    await assertFails(getDoc(doc(as('bob'), 'users', 'alice', 'private', 'consent')));
+    await assertFails(setDoc(doc(as('bob'), 'users', 'alice', 'private', 'consent'), { improveSuggestions: true, version: 1, at: serverTimestamp() }));
+  });
 });

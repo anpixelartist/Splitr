@@ -344,6 +344,15 @@ service cloud.firestore {
         && request.resource.data.at is number
         && validCategoryValue(request.resource.data.get('label', 'other'));
     }
+    // "Help improve suggestions": the person's yes or no, the notice version
+    // they saw, and the server's time of the choice (lib/consent.ts)
+    function validConsent() {
+      return request.resource.data.keys().hasOnly(['improveSuggestions', 'version', 'at'])
+        && request.resource.data.improveSuggestions is bool
+        && request.resource.data.version is int
+        && request.resource.data.version >= 1
+        && request.resource.data.at == request.time;
+    }
     match /users/{userId}/private/{doc} {
       allow read: if signedIn() && request.auth.uid == userId;
       allow create: if signedIn() && request.auth.uid == userId
@@ -351,8 +360,10 @@ service cloud.firestore {
              && request.resource.data.keys().hasOnly(['key'])
              && request.resource.data.key is string
              && request.resource.data.key.matches('^[A-Za-z0-9+/]{43}=$'))
-          || (doc == 'names' && validTypedNames()));
-      allow update: if signedIn() && request.auth.uid == userId && doc == 'names' && validTypedNames();
+          || (doc == 'names' && validTypedNames())
+          || (doc == 'consent' && validConsent()));
+      allow update: if signedIn() && request.auth.uid == userId
+        && ((doc == 'names' && validTypedNames()) || (doc == 'consent' && validConsent()));
       allow delete: if signedIn() && request.auth.uid == userId && doc == 'names';
     }
 
