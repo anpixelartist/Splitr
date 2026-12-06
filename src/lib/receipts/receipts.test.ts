@@ -65,13 +65,13 @@ describe('parseReceipt per app', () => {
 
   it('BHIM', () => {
     expect(parseReceipt({ ocrText: BHIM, sharedAt: SHARED })).toEqual({
-      app: 'bhim', amount: '931', payee: 'RAVI KUMAR', ref: '600000000002', date: '2026-11-22',
+      app: 'bhim', amount: '931', payee: 'RAVI KUMAR', ref: '600000000002', date: '2026-11-22', upiId: 'ravi@example',
     });
   });
 
   it('super.money (date without a year)', () => {
     expect(parseReceipt({ ocrText: SUPERMONEY, sharedAt: SHARED })).toEqual({
-      app: 'supermoney', amount: '10', payee: 'Meena Stores', ref: '600000000003', date: '2026-12-03',
+      app: 'supermoney', amount: '10', payee: 'Meena Stores', ref: '600000000003', date: '2026-12-03', upiId: 'meena@example',
     });
   });
 
@@ -84,7 +84,7 @@ describe('parseReceipt per app', () => {
   it('Paytm with the image read too', () => {
     expect(parseReceipt({
       text: 'Hey, I paid ₹200.00 to Reliance Retail Limited using paytm.', ocrText: PAYTM_OCR, sharedAt: SHARED,
-    })).toEqual({ app: 'paytm', amount: '200', payee: 'Reliance Retail Limited', ref: '600000000004', date: '2026-12-04' });
+    })).toEqual({ app: 'paytm', amount: '200', payee: 'Reliance Retail Limited', ref: '600000000004', date: '2026-12-04', upiId: 'retail@example' });
   });
 
   it('Google Pay from the file name alone', () => {
