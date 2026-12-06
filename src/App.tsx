@@ -12,13 +12,14 @@ import { GroupProvider } from './context/GroupContext';
 import { PrefsProvider } from './context/PrefsContext';
 import { ToastProvider } from './context/ToastContext';
 import { NamePrompt } from './components/NamePrompt';
+import { AppLockGate } from './components/AppLockGate';
 import { LoadingProvider } from './components/LoadingScreen';
 
 const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
   // AuthProvider already hides children while loading (renders null)
   if (!user) return <LoginPage />;
-  return <>{children}<NamePrompt /></>;
+  return <AppLockGate>{children}<NamePrompt /></AppLockGate>;
 };
 
 function App() {

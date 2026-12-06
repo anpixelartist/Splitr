@@ -2,14 +2,15 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import {
   onAuthStateChanged, signInAnonymously,
   signInWithPopup, signInWithRedirect, signInWithCredential,
-  linkWithPopup, linkWithRedirect, getRedirectResult,
+  linkWithPopup, linkWithRedirect, getRedirectResult, reauthenticateWithPopup,
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   type User, type AuthError,
 } from 'firebase/auth';
 import { isStoredPhoto, smallPhotoUrl } from '../lib/avatar';
 import { auth, db, isFirebaseConfigured } from '../firebase/config';
-import { doc, setDoc, getDoc, deleteField } from 'firebase/firestore';
+import { doc, setDoc, getDoc, deleteField, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { lockFor, unlock } from '../lib/appLock';
 import { v4 as uuidv4 } from 'uuid';
 import type { Contact } from '../types';
 import { useLoadingScreen } from '../components/LoadingScreen';
@@ -44,8 +45,14 @@ interface AuthContextType {
   removeContact: (id: string) => Promise<void>;
   /** My UPI ID for Pay & split: '' for none, null until the profile has loaded */
   upiId: string | null;
-  /** Save a normalised UPI ID, or '' to remove it */
-  updateUpiId: (upiId: string) => void;
+  /** When it last changed (server time); groups' copies must carry the same */
+  upiIdChangedAt: Timestamp | null;
+  /**
+   * Save a normalised UPI ID, or '' to remove it. Adding or changing one asks
+   * for the screen lock (if App lock is on) and a fresh Google sign-in; throws
+   * an Error with a message for the person when it wasn't saved.
+   */
+  updateUpiId: (upiId: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   continueOffline: () => Promise<void>;
@@ -60,7 +67,7 @@ const AuthContext = createContext<AuthContextType>({
   addContact: async () => ({ id: '', name: '' }),
   updateContact: async () => {},
   removeContact: async () => {},
-  upiId: null, updateUpiId: () => {},
+  upiId: null, upiIdChangedAt: null, updateUpiId: async () => {},
   signInWithGoogle: async () => {},
   signOut: async () => {},
   continueOffline: async () => {},
@@ -141,6 +148,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => { userNameRef.current = userName; }, [userName]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [upiId, setUpiId] = useState<string | null>(null);
+  const [upiIdChangedAt, setUpiIdChangedAt] = useState<Timestamp | null>(null);
   const [ownPhoto, setOwnPhoto] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   // Linking mutates the same User object in place, so bump this to re-render.
@@ -162,6 +170,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUserName(snap.data().name || u.displayName || 'You');
         setContacts(snap.data().contacts || lsGetContacts(u.uid));
         setUpiId(typeof snap.data().upiId === 'string' ? snap.data().upiId : '');
+        setUpiIdChangedAt(snap.data().upiIdChangedAt instanceof Timestamp ? snap.data().upiIdChangedAt : null);
         const photo = isStoredPhoto(snap.data().photo) ? snap.data().photo as string : null;
         setOwnPhoto(photo);
         lsSetPhoto(u.uid, photo);
@@ -391,11 +400,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useLoadingScreen(loading, 'Opening Splitr');
 
+  // A Google sign-in in the last few minutes, as firestore.rules require for
+  // a UPI ID change (they allow 5; asking at 4 leaves time to save)
+  const confirmIdentity = async () => {
+    const current = auth.currentUser;
+    if (!current || current.isAnonymous) throw new Error('Sign in with Google to receive payments with a UPI ID.');
+    const { authTime } = await current.getIdTokenResult();
+    if (Date.now() - Date.parse(authTime) < 4 * 60_000) return;
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account', ...(current.email ? { login_hint: current.email } : {}) });
+    try {
+      await reauthenticateWithPopup(current, provider);
+    } catch (err) {
+      const code = (err as AuthError)?.code;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Sign-in was closed, so your UPI ID wasn’t changed.');
+      }
+      if (code === 'auth/user-mismatch') throw new Error('That was a different Google account. Choose the one you use for Splitr.');
+      if (code === 'auth/popup-blocked') throw new Error('Your browser blocked the sign-in window. Allow pop-ups for Splitr and try again.');
+      throw new Error(describeAuthError(err));
+    }
+    await current.getIdToken(true);
+  };
+
   // Kept in my own (private) profile; GroupContext shares it with each group I'm in
-  const updateUpiId = (next: string) => {
+  const updateUpiId = async (next: string) => {
     if (!user || user.uid === MOCK_UID) return;
+    const ref = doc(db, 'users', user.uid);
+    if (!next) {
+      // Removing can't send money anywhere: no extra checks
+      await setDoc(ref, { upiId: deleteField(), upiIdChangedAt: deleteField() }, { merge: true });
+      setUpiId('');
+      setUpiIdChangedAt(null);
+      return;
+    }
+    if (lockFor(user.uid) && !(await unlock(user.uid))) {
+      throw new Error('Your screen lock wasn’t confirmed, so your UPI ID wasn’t changed.');
+    }
+    await confirmIdentity();
+    try {
+      await setDoc(ref, { upiId: next, upiIdChangedAt: serverTimestamp() }, { merge: true });
+    } catch {
+      throw new Error('Your UPI ID couldn’t be saved. Check your connection and try again.');
+    }
+    // The server's time, which each group's copy must carry
+    const saved = (await getDoc(ref)).data();
     setUpiId(next);
-    setDoc(doc(db, 'users', user.uid), { upiId: next || deleteField() }, { merge: true }).catch(() => {});
+    setUpiIdChangedAt(saved?.upiIdChangedAt instanceof Timestamp ? saved.upiIdChangedAt : null);
   };
 
   // Kept in my own (private) profile only: groups never see it
@@ -412,7 +463,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user, loading, isGoogleUser, photoURL, hasOwnPhoto: ownPhoto !== null, updatePhoto, isLocalOnly: !isFirebaseConfigured,
       updateUserName, userName, hasDefaultName: !!user && isDefaultName(userName),
       contacts, addContact, updateContact, removeContact,
-      upiId, updateUpiId,
+      upiId, upiIdChangedAt, updateUpiId,
       signInWithGoogle, signOut, continueOffline, authError,
       clearAuthError: () => setAuthError(null),
     }}>

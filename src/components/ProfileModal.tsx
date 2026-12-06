@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Pencil, Check, Trash2, Plus, UserCircle, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera } from 'lucide-react';
+import { X, Pencil, Check, Trash2, Plus, UserCircle, LogOut, Monitor, Sun, Moon, AlertTriangle, Camera, Fingerprint, ShieldCheck } from 'lucide-react';
 import { shrinkPhoto } from '../lib/avatar';
+import { APP_LOCK_CHANGED, canLock, disableLock, enableLock, lockFor, unlock } from '../lib/appLock';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getThemePref, setThemePref, type ThemePref } from '../lib/theme';
@@ -43,13 +44,52 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
   const [draftUpi, setDraftUpi] = useState(upiId ?? '');
   const upiChanged = draftUpi.trim().toLowerCase() !== (upiId ?? '');
   const upiValid = draftUpi.trim() === '' || !!normaliseUpiId(draftUpi);
-  const saveUpi = (e: React.FormEvent) => {
+  const [savingUpi, setSavingUpi] = useState(false);
+  const [upiError, setUpiError] = useState<string | null>(null);
+  const saveUpi = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!upiValid) return;
+    if (!upiValid || savingUpi) return;
     const next = draftUpi.trim() === '' ? '' : normaliseUpiId(draftUpi)!;
-    updateUpiId(next);
-    setDraftUpi(next);
-    showToast(next ? 'UPI ID saved' : 'UPI ID removed');
+    setUpiError(null);
+    setSavingUpi(true);
+    try {
+      // Adding or changing asks for the screen lock (App lock) and a fresh Google sign-in
+      await updateUpiId(next);
+      setDraftUpi(next);
+      showToast(next ? 'UPI ID saved' : 'UPI ID removed');
+    } catch (err) {
+      setUpiError(err instanceof Error ? err.message : 'Your UPI ID couldn’t be saved. Please try again.');
+    } finally {
+      setSavingUpi(false);
+    }
+  };
+
+  // App lock: this device's screen lock before Splitr opens (lib/appLock.ts)
+  const [lockSupported, setLockSupported] = useState(false);
+  const [lockOn, setLockOn] = useState(() => !!(user && lockFor(user.uid)));
+  const [lockBusy, setLockBusy] = useState(false);
+  useEffect(() => { void canLock().then(setLockSupported); }, []);
+  const toggleLock = async () => {
+    if (!user || lockBusy) return;
+    setLockBusy(true);
+    try {
+      if (lockOn) {
+        // Turning it off needs the screen lock too
+        if (!(await unlock(user.uid))) { showToast('Screen lock not confirmed: App lock is still on'); return; }
+        disableLock(user.uid);
+        setLockOn(false);
+        showToast('App lock is off on this device');
+      } else {
+        await enableLock(user.uid, userName);
+        setLockOn(true);
+        showToast('App lock is on: Splitr will ask for your screen lock');
+      }
+      window.dispatchEvent(new Event(APP_LOCK_CHANGED));
+    } catch {
+      showToast('App lock couldn’t be turned on on this device');
+    } finally {
+      setLockBusy(false);
+    }
   };
 
   // Contacts
@@ -227,12 +267,47 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
             </div>
           </section>
 
-          {/* ── UPI ID for Pay & split (signed-in only: guests have no shared groups) ── */}
-          {!isLocalOnly && upiId !== null && (
+          {/* ── App lock ── */}
+          {lockSupported && user && (
+            <section>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-gray-700 flex items-center gap-1.5"><Fingerprint className="w-4 h-4" aria-hidden="true" /> App lock</h3>
+                  <p className="text-sm text-gray-500">Ask for this phone’s fingerprint, face or PIN when Splitr opens, and before your UPI ID changes.</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={lockOn}
+                  aria-label="App lock"
+                  disabled={lockBusy}
+                  onClick={() => void toggleLock()}
+                  className={`relative shrink-0 w-12 h-7 rounded-full transition-colors disabled:opacity-50 ${lockOn ? 'bg-green-500' : 'bg-gray-300'}`}
+                >
+                  <span className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow transition-transform ${lockOn ? 'translate-x-5' : ''}`} />
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* ── UPI ID for Pay & split ── */}
+          {!isLocalOnly && upiId !== null && !isGoogleUser && !upiId && (
+            <section>
+              <h3 className="font-semibold text-gray-700 mb-1">Your UPI ID</h3>
+              <p className="text-sm text-gray-500">Sign in with Google to receive payments: changing a UPI ID needs you to confirm it’s you, which a guest account can’t do.</p>
+            </section>
+          )}
+          {!isLocalOnly && upiId !== null && (isGoogleUser || !!upiId) && (
             <section>
               <h3 className="font-semibold text-gray-700 mb-1">Your UPI ID</h3>
               <p className="text-sm text-gray-500 mb-3">Optional. People who owe you will see a Pay button in Settle up, to send you money from their UPI app. Only people in your groups can see your ID.</p>
-              <form onSubmit={saveUpi} className="flex gap-2">
+              {isGoogleUser && (
+                <p className="text-xs text-gray-400 mb-2 flex items-start gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden="true" />
+                  To change it, you’ll confirm it’s you with Google{lockOn ? ' and your screen lock' : ''}. People paying you are told for 2 days after it changes.
+                </p>
+              )}
+              <form onSubmit={e => void saveUpi(e)} className="flex gap-2">
                 <input
                   type="text"
                   inputMode="email"
@@ -248,13 +323,15 @@ export const ProfileModal: React.FC<Props> = ({ onClose }) => {
                 />
                 <button
                   type="submit"
-                  disabled={!upiChanged || !upiValid}
+                  disabled={!upiChanged || !upiValid || savingUpi || (!isGoogleUser && draftUpi.trim() !== '')}
                   className="px-4 rounded-xl bg-blue-600 text-white font-semibold disabled:opacity-40"
                 >
-                  {draftUpi.trim() === '' && upiId ? 'Remove' : 'Save'}
+                  {savingUpi ? 'Saving…' : draftUpi.trim() === '' && upiId ? 'Remove' : 'Save'}
                 </button>
               </form>
               {!upiValid && <p className="text-sm text-red-600 mt-1.5">That doesn’t look like a UPI ID (like name@okbank).</p>}
+              {!isGoogleUser && <p className="text-sm text-gray-500 mt-1.5">Guest accounts can only remove a UPI ID. Sign in with Google to change it.</p>}
+              {upiError && <p role="alert" className="text-sm text-red-600 mt-1.5">{upiError}</p>}
             </section>
           )}
 

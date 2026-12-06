@@ -3,7 +3,7 @@ import { X, CheckCircle2, Loader2, Share2, IndianRupee } from 'lucide-react';
 import type { SettlementTransaction } from '../types';
 import { shareSettlementImage } from '../lib/shareSettlement';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
-import { canOpenUpiLinks, maskUpiId, upiPayLink } from '../lib/upi';
+import { canOpenUpiLinks, maskUpiId, recentUpiChange, upiPayLink } from '../lib/upi';
 
 interface Props {
   currency?: string;
@@ -15,6 +15,8 @@ interface Props {
   onClose: () => void;
   /** A member's UPI ID, when they shared one (Pay & split) */
   payIdOf?: (uid: string) => string | undefined;
+  /** When a member's UPI ID last changed (ms), for the "changed recently" warning */
+  payIdChangedAtOf?: (uid: string) => number | undefined;
   /** Members with an account, who could add a UPI ID (name-only people can't) */
   members?: string[];
 }
@@ -28,6 +30,7 @@ export const SettleModal: React.FC<Props> = ({
   onClose,
   currency = DEFAULT_CURRENCY,
   payIdOf,
+  payIdChangedAtOf,
   members = [],
 }) => {
   const digits = currencyDigits(currency);
@@ -180,6 +183,14 @@ export const SettleModal: React.FC<Props> = ({
                 <p className="font-semibold text-gray-900">
                   Paying {getUserName(checking.t.to)} {formatMoney(checking.t.amount, currency)} to {maskUpiId(checking.upiId)}
                 </p>
+                {(() => {
+                  const when = recentUpiChange(payIdChangedAtOf?.(checking.t.to));
+                  return when && (
+                    <p className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 font-medium">
+                      {getUserName(checking.t.to)} changed their UPI ID {when}. Check with them that it’s really theirs before paying.
+                    </p>
+                  );
+                })()}
                 <p className="text-gray-600">
                   Your UPI app will show the name on that bank account before you pay. It may be spelt differently from
                   “{getUserName(checking.t.to)}”, but <strong>if it’s someone you don’t know, don’t pay</strong>.
