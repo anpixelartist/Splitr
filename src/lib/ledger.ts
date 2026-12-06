@@ -1,6 +1,6 @@
-import type { Expense, PaymentStatus, SettlementRecord } from '../types';
+import type { Expense, PaymentStatus, SettlementRecord, SettlementTransaction } from '../types';
 import { AUTO_CONFIRM_MS } from './payments';
-import { calculateBalances } from './settlement';
+import { calculateBalances, calculateSettlements } from './settlement';
 
 // What counts toward balances. The app and the connector both read through
 // here, so a record written around their own checks (straight to Firestore)
@@ -110,4 +110,28 @@ export function ledger(
   }
 
   return { expenses: counted, ignoredExpenses, payments, status };
+}
+
+/** Payments still waiting for the receiver to confirm */
+export const pendingOf = (l: Ledger, settlements: SettlementRecord[]): SettlementRecord[] =>
+  settlements.filter(r => l.status.get(r.id) === 'pending');
+
+/**
+ * Who still has to pay whom. A payment waiting for confirmation was made, so
+ * it's taken off here even though balances don't count it yet: otherwise the
+ * same debt is offered again, gets paid or recorded twice, and once both are
+ * confirmed the person who was paid ends up owing it back. A rejected payment
+ * stops being pending, and the debt comes back.
+ */
+export function planAfterPending(l: Ledger, settlements: SettlementRecord[]): SettlementTransaction[] {
+  return calculateSettlements(calculateBalances(l.expenses, [...l.payments, ...pendingOf(l, settlements)]));
+}
+
+/**
+ * How much more than the payer still owes this payment would be, if it were
+ * confirmed now (0 when it fits). More than 0 usually means it was recorded twice.
+ */
+export function overpayment(l: Ledger, r: SettlementRecord): number {
+  const owed = Math.max(0, -cents(calculateBalances(l.expenses, l.payments)[r.from]?.netBalance ?? 0));
+  return Math.max(0, cents(r.amount) - owed) / 100;
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ledger, expenseCounts, peopleOf } from './ledger';
+import { ledger, expenseCounts, peopleOf, planAfterPending, overpayment } from './ledger';
 import { AUTO_CONFIRM_MS } from './payments';
 import { calculateBalances } from './settlement';
 import type { Expense, SettlementRecord } from '../types';
@@ -93,5 +93,40 @@ describe('payments that count', () => {
     ], WEEK_LATER * 2);
     expect(l.status.get('first')).toBe('confirmed');
     expect(l.status.get('second')).toBe('pending'); // only 50 was left
+  });
+});
+
+describe('paying the same debt twice', () => {
+  // Alice paid 300, split with Bob: Bob owes Alice 150
+  const dinner = [expense()];
+
+  it('stops offering a debt once its payment is waiting for confirmation', () => {
+    const settlements = [pay()];
+    expect(planAfterPending(ledger(group, dinner, settlements, 0), settlements)).toEqual([]);
+  });
+
+  it('offers only what is left after a partial payment', () => {
+    const settlements = [pay({ amount: 100 })];
+    expect(planAfterPending(ledger(group, dinner, settlements, 0), settlements)).toEqual([{ from: 'bob', to: 'alice', amount: 50 }]);
+  });
+
+  it('offers the debt again when the payment is rejected', () => {
+    const settlements = [pay({ status: 'rejected' })];
+    expect(planAfterPending(ledger(group, dinner, settlements, 0), settlements)).toEqual([{ from: 'bob', to: 'alice', amount: 150 }]);
+  });
+
+  it('flags confirming a second payment for a debt already paid', () => {
+    const first = pay({ id: 's1', status: 'confirmed' });
+    const again = pay({ id: 's2' });
+    const l = ledger(group, dinner, [first, again], 0);
+    expect(overpayment(l, again)).toBe(150);
+    // Confirming it anyway would leave Alice, who was paid, owing Bob
+    expect(calculateBalances(dinner, [first, { ...again, status: 'confirmed' }]).alice.netBalance).toBe(-150);
+  });
+
+  it("doesn't flag a payment that fits what's owed", () => {
+    const l = ledger(group, dinner, [pay({ amount: 100, status: 'confirmed' }), pay({ id: 's2', amount: 50 })], 0);
+    expect(overpayment(l, pay({ id: 's2', amount: 50 }))).toBe(0);
+    expect(overpayment(ledger(group, dinner, [pay()], 0), pay())).toBe(0);
   });
 });
