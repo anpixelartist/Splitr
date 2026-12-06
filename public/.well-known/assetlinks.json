@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "money.splitr.app",
+      "sha256_cert_fingerprints": [
+        "AE:CC:36:01:21:F0:3A:75:A3:36:9E:A5:7E:6F:CF:29:0C:A8:AF:DC:56:BD:3A:8B:75:B6:3E:BE:CE:F5:02:1A"
+      ]
+    }
+  }
+]
