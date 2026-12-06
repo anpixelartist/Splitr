@@ -338,6 +338,45 @@ describe('expenses', () => {
     await assertFails(edit('alice', 'e1', { source }));
   });
 
+  it('can carry a label from the 16, and how it was set', async () => {
+    const add = (id: string, extra: Record<string, unknown>) =>
+      setDoc(doc(as('bob'), 'groups', GID, 'expenses', id), { ...expense(id, 'bob'), ...extra });
+    await assertSucceeds(add('c1', {}));                                                       // older clients: none
+    await assertSucceeds(add('c2', { category: 'coffee', categorySource: 'picked' }));
+    await assertSucceeds(add('c3', { category: 'other', categorySource: 'guessed' }));
+    await assertSucceeds(add('c4', { category: 'train', categorySource: 'suggested' }));
+    await assertSucceeds(add('c5', { category: 'gift' }));
+    await assertFails(add('c6', { category: 'crypto', categorySource: 'picked' }));
+    await assertFails(add('c7', { category: 'Food' }));                                        // case matters
+    await assertFails(add('c8', { category: 7 }));
+    await assertFails(add('c9', { category: 'food', categorySource: 'robot' }));
+    await assertFails(add('c10', { category: 'food', categorySource: 'Picked' }));
+    await assertFails(add('c11', { category: 'food', label: 'food' }));                        // no other fields
+  });
+
+  it('can be relabelled by the person who added them', async () => {
+    await assertSucceeds(setDoc(doc(as('bob'), 'groups', GID, 'expenses', 'c1'), { ...expense('c1', 'bob'), category: 'food', categorySource: 'guessed' }));
+    await assertSucceeds(edit('bob', 'c1', { category: 'drinks', categorySource: 'picked' }));
+    await assertFails(edit('bob', 'c1', { category: 'nope' }));
+    await assertFails(edit('bob', 'c1', { categorySource: 'nope' }));
+    await assertFails(edit('alice', 'e1', { category: 'nope', categorySource: 'picked' }));
+    await assertSucceeds(edit('alice', 'e1', { category: 'rent', categorySource: 'picked' }));
+  });
+
+  it('can carry a place key (a 64-hex HMAC) that cannot be changed later', async () => {
+    const add = (id: string, placeKey: unknown) =>
+      setDoc(doc(as('bob'), 'groups', GID, 'expenses', id), { ...expense(id, 'bob'), placeKey });
+    await assertSucceeds(add('k1', 'a'.repeat(64)));
+    await assertFails(add('k2', 'a'.repeat(63)));
+    await assertFails(add('k3', 'A'.repeat(64)));
+    await assertFails(add('k4', 'upi:ramesh@ybl'));
+    await assertFails(add('k5', 42));
+    await assertSucceeds(edit('bob', 'k1', { description: 'Tea' }));
+    await assertFails(edit('bob', 'k1', { placeKey: 'b'.repeat(64) }));
+    await assertFails(edit('bob', 'k1', { placeKey: deleteField() }));
+    await assertFails(edit('bob', 'e1', { placeKey: 'b'.repeat(64) }));
+  });
+
   it('only admins can delete them', async () => {
     await assertFails(deleteDoc(doc(as('bob'), 'groups', GID, 'expenses', 'e1')));
     await assertSucceeds(deleteDoc(doc(as('alice'), 'groups', GID, 'expenses', 'e1')));
@@ -734,5 +773,63 @@ describe('moving a guest into a Google account', () => {
   it('keeps the old rules for everyone else', async () => {
     await assertFails(updateDoc(doc(googleDb('bob'), 'groups', MID, 'expenses', 'x1'),
       { description: 'Mine now', editedBy: 'bob', editedAt: serverTimestamp() }));
+  });
+});
+
+
+describe('remembered names and labels', () => {
+  const KEY = 'c'.repeat(64);
+  const place = { names: [{ name: 'Chai', count: 2, at: 1, amount: 20, label: 'coffee' }], label: 'coffee', at: 1 };
+  const placeDoc = (uid: string, key = KEY) => doc(as(uid), 'users', uid, 'places', key);
+
+  it('keeps places to their owner', async () => {
+    await assertSucceeds(setDoc(placeDoc('alice'), place));
+    await assertSucceeds(getDoc(placeDoc('alice')));
+    await assertSucceeds(getDocs(collection(as('alice'), 'users', 'alice', 'places')));
+    await assertFails(getDoc(doc(as('bob'), 'users', 'alice', 'places', KEY)));
+    await assertFails(getDocs(collection(as('bob'), 'users', 'alice', 'places')));
+    await assertFails(setDoc(doc(as('bob'), 'users', 'alice', 'places', KEY), place));
+    await assertFails(getDoc(doc(anon(), 'users', 'alice', 'places', KEY)));
+    await assertFails(deleteDoc(doc(as('bob'), 'users', 'alice', 'places', KEY)));
+    await assertSucceeds(deleteDoc(placeDoc('alice')));
+  });
+
+  it('accepts only a hashed place key and a small, known shape', async () => {
+    await assertFails(setDoc(placeDoc('alice', 'ramesh@ybl'), place));                    // a UPI ID is never a key
+    await assertFails(setDoc(placeDoc('alice', 'C'.repeat(64)), place));
+    await assertFails(setDoc(placeDoc('alice'), { ...place, junk: 1 }));
+    await assertFails(setDoc(placeDoc('alice'), { ...place, label: 'crypto' }));
+    await assertFails(setDoc(placeDoc('alice'), { ...place, names: 'Chai' }));
+    await assertFails(setDoc(placeDoc('alice'), { ...place, names: Array.from({ length: 9 }, (_, i) => ({ name: `n${i}` })) }));
+    await assertFails(setDoc(placeDoc('alice'), { names: place.names }));                 // time is required
+    await assertSucceeds(setDoc(placeDoc('alice'), { names: [], at: 5 }));
+    await assertSucceeds(setDoc(placeDoc('alice'), { ...place, names: Array.from({ length: 8 }, (_, i) => ({ name: `n${i}` })) }));
+  });
+
+  it('lets a person make their place secret once, and never change it', async () => {
+    const keys = (uid: string) => doc(as(uid), 'users', uid, 'private', 'keys');
+    const key = 'A'.repeat(43) + '=';
+    await assertFails(setDoc(keys('alice'), { key: 'short' }));
+    await assertFails(setDoc(keys('alice'), { key, extra: 1 }));
+    await assertFails(setDoc(doc(as('bob'), 'users', 'alice', 'private', 'keys'), { key }));
+    await assertSucceeds(setDoc(keys('alice'), { key }));
+    await assertSucceeds(getDoc(keys('alice')));
+    await assertFails(getDoc(doc(as('bob'), 'users', 'alice', 'private', 'keys')));
+    await assertFails(setDoc(keys('alice'), { key: 'B'.repeat(43) + '=' }));              // no replacing it
+    await assertFails(deleteDoc(keys('alice')));
+  });
+
+  it('keeps the last typed names to their owner, at most 50', async () => {
+    const names = (uid: string) => doc(as(uid), 'users', uid, 'private', 'names');
+    const entries = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Thing ${i}`, label: 'food', at: i }));
+    await assertSucceeds(setDoc(names('alice'), { entries: entries(50) }));
+    await assertSucceeds(setDoc(names('alice'), { entries: entries(3) }));
+    await assertFails(setDoc(names('alice'), { entries: entries(51) }));
+    await assertFails(setDoc(names('alice'), { entries: 'x' }));
+    await assertFails(setDoc(names('alice'), { entries: [], extra: 1 }));
+    await assertFails(getDoc(doc(as('bob'), 'users', 'alice', 'private', 'names')));
+    await assertFails(setDoc(doc(as('bob'), 'users', 'alice', 'private', 'names'), { entries: [] }));
+    await assertFails(setDoc(doc(as('alice'), 'users', 'alice', 'private', 'other'), { entries: [] }));
+    await assertSucceeds(deleteDoc(names('alice')));
   });
 });

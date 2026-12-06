@@ -25,8 +25,8 @@ most UPI apps show an error when opened without a payment. The app's pay screen
 The app is also a share target for images (`ShareReceiptActivity`). Share a
 payment receipt from a UPI app, choose Splitr, and:
 
-1. The image is read here with ML Kit (the bundled Latin model: no download,
-   works offline, nothing leaves the phone). It takes about a second.
+1. The image is read here with ML Kit's Latin text reader, which comes from
+   Google Play services (on the phone, nothing leaves it). It takes about a second.
 2. The result, trimmed to what the site's parser uses (every line and word with
    its box; the characters of words with a digit), is put in the address's
    **fragment**: `https://<host>/share?source=android-app&from=app#r=<base64url JSON>`
@@ -37,7 +37,8 @@ payment receipt from a UPI app, choose Splitr, and:
    memory. It runs the same parser as for a web share and shows the same review
    card. The image is not needed.
 
-If anything fails (not an image, over 10 MB, nothing read, ML Kit missing), the
+If anything fails (not an image, over 10 MB, nothing read, ML Kit not downloaded
+yet), the app asks Play services for the reader for next time, and the
 share goes to the site's own share target instead (`METADATA_SHARE_TARGET` in
 the manifest, androidbrowserhelper's share delegation), and the page reads the
 image with Tesseract.js, as before. An older app without this screen never
@@ -45,20 +46,30 @@ shows up in the share sheet, so nothing changes for it. Deploy the site first:
 an app that opens `/share?from=app` on an older site finds no such page.
 
 Testing: debug builds install as `money.splitr.app.debug` next to the real app,
-and log the opened address (receipt contents included) to logcat under
-`SplitrHandoff`. Start a share with
-`adb shell am start -n money.splitr.app.debug/money.splitr.app.ShareReceiptActivity -a android.intent.action.SEND -t image/png -d <content uri> --eu android.intent.extra.STREAM <content uri> --grant-read-uri-permission`.
+and log the opened address (receipt contents included), or why a share fell
+back, to logcat under `SplitrHandoff`. The shell can't grant a MediaStore image
+to the app, so copy the image into the debug app's own files and share that:
+
+```sh
+adb push receipt.png /data/local/tmp/r.png
+adb shell run-as money.splitr.app.debug sh -c "'mkdir -p files && cp /data/local/tmp/r.png files/r.png'"
+adb shell am start -n money.splitr.app.debug/money.splitr.app.ShareReceiptActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/user/0/money.splitr.app.debug/files/r.png
+adb logcat -d -s SplitrHandoff
+```
 
 ### Size
 
-ML Kit's native reader is 7-12 MB per CPU type, so the app ships for
-`arm64-v8a` and `armeabi-v7a` only (no x86 emulators). Release APK: 1.2 MB
-before, 21.2 MB for both CPU types after; Play's app bundle delivers only the
-phone's own (about 12 MB for arm64). Hindi: ML Kit's Devanagari model would add
-about 0.6 MB bundled (21.9 MB), against about 0.0 MB unbundled; not added until
-the parser reads Hindi labels (docs/upi-capture/ocr-plan.md step 6). If added,
-bundle it: the unbundled model is downloaded by Play services and isn't there on
-a first offline run.
+The text reader comes from Google Play services
+(`play-services-mlkit-text-recognition`), shared with other apps, so the release
+APK is 1.8 MB (1.2 MB before). Bundling ML Kit's own copy instead would make it
+about 21 MB (arm64 + armeabi-v7a) or 44 MB (all CPU types). The manifest asks
+Play services to fetch the reader when the app is installed from Play; installs
+from elsewhere, or a first share offline, fall back to the site's reader once
+while the app requests it.
+
+Hindi: ML Kit's Devanagari reader is not added until the parser reads Hindi
+labels (docs/upi-capture/ocr-plan.md step 6). It is also available through Play
+services, at no size cost.
 
 The site knows it's inside the app from `?source=android-app` on the start
 address (`src/lib/platform.ts`).

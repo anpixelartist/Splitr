@@ -41,14 +41,25 @@ describe('add_expense', () => {
     const w = writes[0];
     expect(w.currentDocument).toEqual({ exists: false });
     const f = fieldsOf(w);
-    expect(Object.keys(f).sort()).toEqual(['amount', 'createdAt', 'createdBy', 'description', 'groupId', 'id', 'paidBy', 'splits']);
+    expect(Object.keys(f).sort()).toEqual(['amount', 'category', 'categorySource', 'createdAt', 'createdBy', 'description', 'groupId', 'id', 'paidBy', 'splits']);
     expect(w.update.name).toMatch(new RegExp(`/documents/groups/GOA111/expenses/${f.id}$`));
     expect(f).toMatchObject({ groupId: 'GOA111', description: 'Boat ride', amount: '1000', paidBy: 'u1', createdBy: 'u1' });
     // Members plus Rahul (unclaimed), not Amit's claimed placeholder
     const splits = (f.splits as any).values.map((v: any) => v.mapValue.fields.userId.stringValue);
     expect(splits).toEqual(['u1', 'u2', 'u3', 'p1']);
+    expect(f).toMatchObject({ category: 'other', categorySource: 'guessed' });
     expect(text).toContain('Saved in Goa Trip: "Boat ride", ₹1,000.00, paid by you.');
     expect(text).toContain('- Rahul: ₹250.00');
+  });
+
+  it('stores a label the user gave as picked, and guesses one otherwise like the app', async () => {
+    const given = await write('add_expense', { group: 'GOA111', description: 'Boat ride', amount: 1000, label: 'fun' });
+    expect(fieldsOf(given.writes[0])).toMatchObject({ category: 'fun', categorySource: 'picked' });
+    const guessed = await write('add_expense', { group: 'GOA111', description: 'Cab to airport', amount: 500 });
+    expect(fieldsOf(guessed.writes[0])).toMatchObject({ category: 'transport', categorySource: 'guessed' });
+    const bad = await write('add_expense', { group: 'GOA111', description: 'Tea', amount: 10, label: 'crypto' });
+    expect(bad.isError).toBe(true);
+    expect(bad.writes).toHaveLength(0);
   });
 
   it('splits between named people without losing a yen', async () => {

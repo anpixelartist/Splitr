@@ -50,7 +50,13 @@ class ShareReceiptActivity : Activity() {
         val uri = if (share?.action == Intent.ACTION_SEND) streamOf(share) else null
         if (uri == null) { fallBack(); return }
         io.execute {
-            val url = runCatching { read(uri, share) }.getOrNull()
+            val url = runCatching { read(uri, share) }
+                .onFailure { e ->
+                    if (debuggable()) android.util.Log.d("SplitrHandoff", "fell back: $e")
+                    // The reader comes from Play services: ask for it now, so the next share can use it
+                    requestReader()
+                }
+                .getOrNull()
             main.post { if (url != null) open(url) else fallBack() }
         }
     }
@@ -66,6 +72,16 @@ class ShareReceiptActivity : Activity() {
         else @Suppress("DEPRECATION") share.getParcelableExtra(Intent.EXTRA_STREAM))
             ?: share.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             ?: share.data
+
+    private fun debuggable() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    /** Asks Play services to download the text reader if it hasn't yet (installs outside the Play Store, first run offline) */
+    private fun requestReader() {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(applicationContext)
+            .installModules(com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(recognizer).build())
+            .addOnCompleteListener { recognizer.close() }
+    }
 
     /** The site address with the receipt read from [uri], or null if it can't be read */
     private fun read(uri: Uri, share: Intent): String? {
@@ -116,7 +132,7 @@ class ShareReceiptActivity : Activity() {
     /** Opens the site (Splitr's Trusted Web Activity) at the address */
     private fun open(url: String) {
         // Test builds only: lets the hand-off be checked against the site's parser
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+        if (debuggable()) {
             // logcat cuts lines at about 4 KB
             url.chunked(3000).forEachIndexed { i, part -> android.util.Log.d("SplitrHandoff", "url$i=$part") }
             android.util.Log.d("SplitrHandoff", "urlend")

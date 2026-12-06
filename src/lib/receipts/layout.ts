@@ -78,9 +78,30 @@ function plainAmount(raw: string): string | undefined {
 
 const AMOUNT = /^(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?$/;
 // What the readers turn a ₹ into when it comes out as its own character
-const RUPEE_LOOKALIKES = '₹7237%zZfF&¥?TR=';
+const RUPEE_LOOKALIKES = '₹7237%zZfF&¥?TR=X';
 // Below this the reader itself doubts the character
 const DOUBTFUL = 0.3;
+
+// Tesseract is often sure of a ₹ it misreads ("3448" with the 3 at 0.92 and the
+// digits at 0.99). Its ₹ look-alike then needs a different proof: the character
+// is less sure than every digit after it, and the word is a headline (much
+// taller than the page's text) or a second word elsewhere says the same.
+const WEAKER = 0.015;
+const HEADLINE = 1.6;
+
+const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+
+/** [amount, is a headline] for a word led by a look-alike its reader is less sure of than the digits after it */
+function weakLead(word: OcrWord, textHeight: number): [string, boolean] | undefined {
+  const [first, ...rest] = word.symbols;
+  // A first digit too wide for a digit is the merged ₹ and digit (below), not a look-alike
+  if (!first || rest.length < 1 || !RUPEE_LOOKALIKES.includes(first.text) || width(first.box) > height(word.box)) return undefined;
+  const tail = word.text.slice(first.text.length);
+  // "2026" read as a look-alike and "026" must not become 26
+  if (!AMOUNT.test(tail) || /^0\d/.test(tail) || !rest.every(s => /[\d.,]/.test(s.text) && s.conf >= first.conf + WEAKER)) return undefined;
+  const a = plainAmount(tail);
+  return a ? [a, height(word.box) >= textHeight * HEADLINE] : undefined;
+}
 
 /**
  * Amounts printed after a ₹, with proof that the ₹ is there. Neither reader
@@ -92,6 +113,8 @@ const DOUBTFUL = 0.3;
  */
 export function rupeeAmounts(page: OcrPage): string[] {
   const out: string[] = [];
+  const textHeight = median(page.lines.flatMap(l => l.words.map(w => height(w.box))));
+  const weak: [string, boolean][] = [];
   for (const line of page.lines) {
     // UPI IDs and phone numbers are full of figures that are not money
     if (/@|\+91|x{4}|•/i.test(line.text)) continue;
@@ -102,6 +125,8 @@ export function rupeeAmounts(page: OcrPage): string[] {
         if (a) out.push(a);
         continue;
       }
+      const lead = weakLead(word, textHeight);
+      if (lead) weak.push(lead);
       const [first, ...rest] = word.symbols;
       if (!first || !rest.some(s => /\d/.test(s.text))) continue;
       if (first.conf < DOUBTFUL && RUPEE_LOOKALIKES.includes(first.text) && AMOUNT.test(t.slice(1))) {
@@ -114,6 +139,8 @@ export function rupeeAmounts(page: OcrPage): string[] {
       }
     }
   }
+  // Counted only with proof: a headline, or the same figure twice
+  for (const [a, headline] of weak) if (headline || weak.filter(([b]) => b === a).length > 1) out.push(a);
   return out;
 }
 
@@ -204,6 +231,8 @@ export function payeeFromLayout(page: OcrPage): string | undefined {
 // ── The payee's UPI ID ──────────────────────────────────────────────────────
 
 const VPA = /([A-Za-z0-9.\-_•*x]+@[A-Za-z][A-Za-z0-9.]*)/;
+// An ID word read with less confidence than this is not trusted
+const DOUBTFUL_ID = 0.3;
 const VPA_PIECE = /^[A-Za-z0-9.\-_]+$/;
 
 /** "xxxxxx4821@ybl", "••••••3390@axl", "****kart@examplebank" → "*4821@ybl" style; full IDs lowercased as they are */
@@ -240,6 +269,8 @@ export function upiIdFromLayout(page: OcrPage): string | undefined {
   };
   const at = lines.findIndex((l, i) => (stop < 0 || i < stop || l.box[1] < lines[stop].box[1]) && idOf(l.text));
   if (at < 0) return undefined;
+  // A word with the @ that the reader itself doubts (masked IDs come out as noise)
+  if (lines[at].words.some(w => w.text.includes('@') && w.conf < DOUBTFUL_ID)) return undefined;
   const line = { ...lines[at], text: lines[at].text.replace(/\s+(?=\S*@)|(?<=@\S*)\s+/g, '') };
   let id = idOf(lines[at].text)!;
   const above = (i: number) => lines.findIndex((_, j) => j !== i && below(page, j, 1.2) === i);

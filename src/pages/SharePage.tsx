@@ -5,8 +5,8 @@ import { ArrowLeft, ChevronDown, ReceiptText } from 'lucide-react';
 import { GroupPickList } from '../components/GroupPickList';
 import { clearShares, isShareId, readShare, type ShareMeta } from '../lib/shareInbox';
 import { parseReceipt, type ParsedReceipt, type ReceiptApp } from '../lib/receipts';
-import { handOffReceipt, type SharedReceipt } from '../lib/receipts/handoff';
-import { readReceiptText } from '../lib/receipts/ocr';
+import { handOffReceipt } from '../lib/receipts/handoff';
+import { readAndParse, toReceipt, type ReadResult } from '../lib/receipts/read';
 import { clearAppFragment, decodeAppReceipt, takeAppFragment } from '../lib/receipts/appHandoff';
 import { byRecent, defaultGroupFor, prefillParams } from '../lib/prefill';
 import { useGroup } from '../context/GroupContext';
@@ -24,13 +24,15 @@ const NOT_PAID: Record<NonNullable<ParsedReceipt['notPaid']>, string> = {
   received: 'This is money you received, not a payment you made. Nothing was filled in.',
 };
 
-type Loaded = { parsed: ParsedReceipt; receipt?: SharedReceipt; rejected?: ShareMeta['rejected'] } | null;
+type Loaded = (ReadResult & { rejected?: ShareMeta['rejected'] }) | null;
 
 // One load per share, so React's double effect in development doesn't read a
 // share that the first run already deleted. How far it got goes to whichever
 // screen is showing it now.
 const loads = new Map<string, Promise<Loaded>>();
 type Progress = { status: 'loading' | 'reading'; progress?: number };
+// Lets the loading screen's Cancel stop the reading
+const aborts = new Map<string, AbortController>();
 const listeners = new Map<string, (p: Progress) => void>();
 const latest = new Map<string, Progress>();
 const notify = (id: string, p: Progress) => { latest.set(id, p); listeners.get(id)?.(p); };
@@ -44,12 +46,6 @@ function loadFromApp(fragment: string | undefined): Loaded {
   return { parsed, receipt: toReceipt(parsed) };
 }
 
-// The reference stays in memory: it's hashed with the chosen group's key
-// (lib/receipts/key.ts), and only that hash is ever saved.
-// A failed, pending or incoming payment is not this receipt's expense: no reference to keep.
-const toReceipt = (parsed: ParsedReceipt): SharedReceipt | undefined =>
-  parsed.ref && !parsed.notPaid ? { app: parsed.app ?? 'other', ref: parsed.ref } : undefined;
-
 async function load(id: string): Promise<Loaded> {
   const share = await readShare(id);
   // The receipt is now only in memory: delete it from the phone's storage right away
@@ -57,16 +53,14 @@ async function load(id: string): Promise<Loaded> {
   if (!share) return null;
   const { meta, image } = share;
   const input = { text: meta.text ?? meta.title, fileName: meta.fileName, sharedAt: new Date(meta.sharedAt) };
-  let parsed = parseReceipt(input);
-  if (image) {
-    notify(id, { status: 'reading', progress: 0 });
-    try {
-      parsed = parseReceipt({ ...input, ocrText: await readReceiptText(image, progress => notify(id, { status: 'reading', progress })) });
-    } catch {
-      // Couldn't read the image: keep what the share text and file name gave
-    }
-  }
-  return { parsed, receipt: toReceipt(parsed), rejected: meta.rejected };
+  if (image) notify(id, { status: 'reading', progress: 0 });
+  const abort = new AbortController();
+  aborts.set(id, abort);
+  // The reference stays in memory: it's hashed with the chosen group's key
+  // (lib/receipts/key.ts), and only that hash is ever saved
+  const read = await readAndParse(input, image, { signal: abort.signal, onProgress: progress => notify(id, { status: 'reading', progress }) });
+  aborts.delete(id);
+  return { ...read, rejected: meta.rejected };
 }
 
 /**
@@ -113,6 +107,7 @@ export const SharePage: React.FC = () => {
   useLoadingScreen(status !== 'done' && !invalid, status === 'reading' ? 'Reading the receipt' : 'Opening the receipt', {
     detail: 'Read on this phone. Nothing is uploaded.',
     progress: status === 'reading' ? progress : undefined,
+    onCancel: status === 'reading' && id ? () => aborts.get(id)?.abort() : undefined,
   });
 
   const parsed = result?.parsed;
@@ -166,6 +161,11 @@ export const SharePage: React.FC = () => {
             {parsed?.notPaid && (
               <p className="text-sm text-amber-700 dark:text-amber-300" role="status">
                 {NOT_PAID[parsed.notPaid]}
+              </p>
+            )}
+            {result.stopped && result.stopped !== 'cancelled' && !parsed?.amount && (
+              <p className="text-sm text-amber-700 dark:text-amber-300" role="status">
+                {result.stopped === 'timeout' ? 'Reading took too long on this phone, so you’ll type it in.' : 'The receipt couldn’t be read, so you’ll type it in.'}
               </p>
             )}
             {result.rejected && (

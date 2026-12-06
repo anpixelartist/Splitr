@@ -29,8 +29,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        // ML Kit's native reader is 7-12 MB per CPU type: phones only (no x86 emulators)
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         manifestPlaceholders["hostName"] = host
         manifestPlaceholders["defaultUrl"] = "https://$host/?source=android-app"
         resValue("string", "host_name", host)
@@ -77,6 +75,8 @@ dependencies {
     implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.8.0")
     // Draws the payment QR
     implementation("com.google.zxing:core:3.5.4")
-    // Reads shared receipts on the phone (bundled Latin model: works offline from the first run)
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Reads shared receipts on the phone. The reader comes from Google Play services,
+    // shared with other apps, so the app stays small (bundling it adds about 20 MB).
+    // Until Play services has it (first run offline), shares go to the site's reader.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 }

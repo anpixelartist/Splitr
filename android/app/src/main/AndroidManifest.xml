@@ -26,6 +26,8 @@
 
         <!-- Proves the site and this app belong together (the site's assetlinks.json says the same) -->
         <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
+        <!-- Play services fetches the text reader when the app is installed, not at the first share -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
 
         <!-- Splitr itself: the website, full screen in Chrome -->
         <activity

@@ -13,5 +13,5 @@
     "noUnusedParameters": true,
     "isolatedModules": true
   },
-  "include": ["src", "test", "../src/lib/settlement.ts", "../src/lib/claims.ts", "../src/lib/payments.ts", "../src/lib/money.ts", "../src/types"]
+  "include": ["src", "test", "../src/lib/settlement.ts", "../src/lib/expenseFeed.ts", "../src/lib/activity.ts", "../src/lib/claims.ts", "../src/lib/payments.ts", "../src/lib/money.ts", "../src/types"]
 }

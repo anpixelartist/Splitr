@@ -1,13 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { hashRef } from '../lib/receipts';
 import { receiptRefHash } from '../lib/receipts/key';
 import { clearHandOff } from '../lib/receipts/handoff';
 import { useGroup } from '../context/GroupContext';
 import { useAuth } from '../context/AuthContext';
-import { X, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import { X, CheckCircle2, AlertCircle, Loader2, History } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { computeSplit, toSplits, type SplitProblem } from '../lib/splits';
 import type { Expense, ExpenseSource, SplitConfig, SplitMethod } from '../types';
+import { chooseLabel, normalizeName, recommend, suggestTyped, tidyName, type LabelChoice } from '../lib/places';
+import { learn } from '../lib/placeStore';
+import { LabelPicker } from './LabelPicker';
+import { usePlaceMemory } from './usePlaceMemory';
 import { DEFAULT_CURRENCY, currencyDigits, currencySymbol, formatMoney } from '../lib/money';
 import { ItemizedEditor } from './ItemizedEditor';
 import { newItem, type ChargeDraft, type ItemDraft } from './itemizedDrafts';
@@ -127,17 +131,18 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
   // A shared receipt's reference, hashed with this group's key (what gets
   // saved), plus the older plain hash, so receipts added before still match
   const receipt = !expense ? prefill?.receipt : undefined;
+  const receiptRef = receipt?.ref;
   const [receiptHashes, setReceiptHashes] = useState<{ keyed?: string; plain: string } | null>(null);
   useEffect(() => {
-    if (!receipt) return;
+    if (!receiptRef) return;
     let live = true;
     void (async () => {
-      const [key, plain] = await Promise.all([receiptKey(), hashRef(receipt.ref)]);
-      const keyed = key ? await receiptRefHash(key, receipt.ref) : undefined;
+      const [key, plain] = await Promise.all([receiptKey(), hashRef(receiptRef)]);
+      const keyed = key ? await receiptRefHash(key, receiptRef) : undefined;
       if (live) setReceiptHashes({ keyed, plain });
     })();
     return () => { live = false; };
-  }, [receipt, receiptKey]);
+  }, [receiptRef, receiptKey]);
   // The same receipt shared before into this group
   const duplicate = receiptHashes
     ? expenses.find(e => !!e.source && (e.source.refHash === receiptHashes.keyed || e.source.refHash === receiptHashes.plain))
@@ -153,7 +158,21 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
   const step = digits === 0 ? '1' : '0.01';
   const [init] = useState(() => initialDrafts(expense, users, digits));
 
-  const [description, setDescription] = useState(expense?.description ?? prefill?.description ?? '');
+  const [typedDescription, setDescription] = useState(() => {
+    if (expense) return expense.description;
+    // The payee as the receipt names them ("RAMESH KUMAR"), tidied
+    const d = prefill?.description;
+    return d && d === receipt?.payee ? tidyName(d) : d ?? '';
+  });
+  // What this person remembers for the receipt's place and their past names. It loads in
+  // the background: the form never waits for it.
+  const memory = usePlaceMemory(user?.uid, receipt, !expense);
+  const [now] = useState(() => Date.now());
+  const [nameTouched, setNameTouched] = useState(false);
+  // A tapped label (or the one saved on the expense being edited): it stays whatever is typed
+  const [picked, setPicked] = useState<LabelChoice | undefined>(
+    expense?.category ? { category: expense.category, source: expense.categorySource ?? 'guessed' } : undefined,
+  );
   const [amount, setAmount] = useState(() => {
     if (expense) return expense.amount.toFixed(digits);
     // A prefilled amount the group's currency can't hold (paise in a whole-number currency) is left empty
@@ -171,6 +190,24 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
   // Track who was unticked (not who is ticked) so members who join while the
   // modal is open are included by default.
   const [excludedUsers, setExcludedUsers] = useState<Set<string>>(init.excluded);
+
+  const recommendation = useMemo(
+    () => recommend(memory.place, memory.strong, now, Number(amount) || undefined),
+    [memory.place, memory.strong, now, amount],
+  );
+  // The remembered name fills in once it arrives, unless they have started typing
+  const fill = recommendation.fill;
+  const description = fill && !nameTouched ? fill.name : typedDescription;
+  const known = useMemo(() => [...(memory.place?.names ?? []), ...memory.typed], [memory.place, memory.typed]);
+  const choice = chooseLabel({
+    picked, description, payee: receipt?.payee, known,
+    placeLabel: memory.strong ? memory.place?.label : undefined,
+  });
+  // Names to offer: from this place for a receipt, from your past names for typed ones
+  const nameChips = receipt
+    ? recommendation.chips.map(c => ({ name: c.name, label: c.label }))
+    : suggestTyped(memory.typed, description);
+  const fromLastTime = !!fill && !!receipt && normalizeName(description) === normalizeName(fill.name);
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -240,7 +277,11 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
     }
 
     // ── Save ────────────────────────────────────────────────────────────────
-    const data = { description: description.trim(), amount: totalAmount, paidBy, splits, split: config };
+    const data = {
+      description: description.trim(), amount: totalAmount, paidBy, splits, split: config,
+      category: choice.category, categorySource: choice.source,
+    };
+    const remembered = { name: data.description, amount: totalAmount, label: choice.category };
     setSaving(true);
     try {
       if (expense) {
@@ -248,8 +289,16 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
           'This changes balances you already settled. People may owe money again.\n\nSave the changes?',
         )) { setSaving(false); return; }
         await updateExpense(expense.id, data);
+        // Only your own choices are remembered, not an admin's fix to someone else's expense
+        if (expense.createdBy === user.uid) void learn(user.uid, { ...remembered, placeKey: expense.placeKey, replacing: expense.description });
       } else {
-        await addExpense({ groupId: currentGroup.id, ...data, ...(source ? { source } : {}) });
+        const placeKey = receipt ? memory.placeKey : undefined;
+        await addExpense({
+          groupId: currentGroup.id, ...data,
+          ...(source ? { source } : {}),
+          ...(placeKey ? { placeKey } : {}),
+        });
+        void learn(user.uid, { ...remembered, placeKey });
         if (receipt) clearHandOff();
       }
       setSaved(true);
@@ -393,7 +442,54 @@ export const AddExpenseModal: React.FC<Props> = ({ onClose, users, expense, read
                 placeholder="Dinner, Taxi, Groceries…"
                 className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 outline-none text-lg"
                 value={description}
-                onChange={e => { setDescription(e.target.value); setError(null); }}
+                onChange={e => { setDescription(e.target.value); setNameTouched(true); setError(null); }}
+                disabled={saving || readOnly}
+              />
+              {!readOnly && (nameChips.length > 0 || fromLastTime) && (
+                <div className="mt-2 space-y-1.5">
+                  {nameChips.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Suggested names">
+                      {nameChips.map(c => (
+                        <button
+                          key={c.name}
+                          type="button"
+                          disabled={saving}
+                          onClick={() => { setDescription(c.name); setNameTouched(true); setError(null); }}
+                          className="px-3 py-1 rounded-full bg-gray-100 text-sm text-gray-700 hover:bg-gray-200 active:scale-[0.97] transition-all max-w-full truncate"
+                        >
+                          {c.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {(fromLastTime || (receipt && memory.place)) && (
+                    <p className="flex items-center gap-1.5 text-xs text-gray-500">
+                      <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 truncate">
+                        {fromLastTime ? `from last time${receipt?.payee ? ` · ${receipt.payee}` : ''}` : 'Names used at this place before'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Keep the name on screen when the memory behind it goes
+                          setDescription(description); setNameTouched(true);
+                          void memory.forget().catch(() => setError('Couldn’t forget this place. Check your connection and try again.'));
+                        }}
+                        className="ml-auto shrink-0 font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Forget this place
+                      </button>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2" id="label-heading">Label</label>
+              <LabelPicker
+                value={choice.category}
+                onPick={category => setPicked({ category, source: 'picked' })}
                 disabled={saving || readOnly}
               />
             </div>
