@@ -41,6 +41,7 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
   const [busy, setBusy] = useState<'share' | 'save' | 'record' | null>(null);
   const [copied, setCopied] = useState<'id' | 'amount' | null>(null);
   const [showId, setShowId] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const money = formatMoney(amount, 'INR');
   const fileName = `splitr-pay-${payeeName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
@@ -66,6 +67,7 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
       const a = document.createElement('a');
       a.href = url; a.download = fileName; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setSaved(true);
     } catch {
       setError('Couldn’t save the QR.');
     } finally { setBusy(null); }
@@ -95,7 +97,7 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
         <div className="min-w-0">
           <h2 className="text-lg font-bold truncate">{paying ? `Pay ${otherName} ${money}` : `${otherName} pays you ${money}`}</h2>
           <p className="text-sm text-gray-500 truncate">
-            {paying ? 'In your own UPI app: nothing to type' : `Ask ${otherName} to scan this with any UPI app`}
+            {paying ? 'Save the QR, then scan it in your UPI app' : `Ask ${otherName} to scan this with any UPI app`}
           </p>
         </div>
       </div>
@@ -114,22 +116,19 @@ export const PaySheet: React.FC<Props> = ({ mode, otherName, payeeName, upiId, a
         )}
 
         {modules && paying && (
-          <div className="space-y-2">
-            {shareable ? (
-              <button onClick={share} disabled={!!busy} className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white font-semibold py-3.5 rounded-2xl active:scale-[0.98] disabled:opacity-60">
-                {busy === 'share' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Share2 className="w-5 h-5" />}
-                Pay in a UPI app
-              </button>
-            ) : null}
-            <button onClick={save} disabled={!!busy} className={`w-full flex items-center justify-center gap-2 font-semibold py-3 rounded-2xl active:scale-[0.98] disabled:opacity-60 ${shareable ? 'text-blue-600' : 'bg-blue-600 text-white'}`}>
-              {busy === 'save' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
-              Save QR
+          <div className="space-y-3">
+            <button onClick={save} disabled={!!busy} className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white font-semibold py-3.5 rounded-2xl active:scale-[0.98] disabled:opacity-60">
+              {busy === 'save' ? <Loader2 className="w-5 h-5 animate-spin" /> : saved ? <Check className="w-5 h-5" /> : <Download className="w-5 h-5" />}
+              {saved ? 'QR saved' : 'Save QR'}
             </button>
+            <ol className="rounded-2xl border border-gray-200 px-4 py-3 space-y-1.5 text-sm text-gray-700 list-decimal list-inside marker:text-gray-400">
+              <li>Open your UPI app (GPay, PhonePe, Paytm…)</li>
+              <li>Tap <strong>Scan</strong>, then the <strong>gallery</strong> icon</li>
+              <li>Pick the Splitr QR: {payeeName}’s name and {money} fill in</li>
+            </ol>
             <p className="text-xs text-gray-500 text-center">
-              {shareable
-                ? 'Pick your UPI app. If it doesn’t open the QR, save it and use “Scan from gallery”.'
-                : 'Scan it with a UPI app on your phone, or save it and use “Scan from gallery”.'}
-              {overLimit && ` Above ${formatMoney(SHARED_QR_LIMIT, 'INR')}, UPI apps may decline a saved or shared QR: scan it from this screen with another phone, or pay by UPI ID.`}
+              On a computer? Scan this screen with your phone’s UPI app instead.
+              {overLimit && ` Above ${formatMoney(SHARED_QR_LIMIT, 'INR')}, a UPI app may decline a QR from the gallery: then pay by UPI ID.`}
             </p>
           </div>
         )}
