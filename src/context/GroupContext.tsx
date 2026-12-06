@@ -309,7 +309,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (waiting && !navigator.onLine) stopWaiting();
           return;
         }
-        groupsListenRetry.current.succeeded();
+        groupsListenRetry.current.answered(!snapshot.metadata.fromCache);
         if (!snapshot.metadata.fromCache) setGroupsFromServer(true);
         // Nothing changed but the metadata, and we're not waiting on it
         if (!waiting && snapshot.docChanges().length === 0) return;

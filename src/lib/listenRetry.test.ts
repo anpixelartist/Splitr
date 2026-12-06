@@ -16,13 +16,25 @@ describe('ListenRetry', () => {
     expect(r.attemptFor('a')).toBe(1);
   });
 
-  it('starts the backoff again after a good answer, so errors never add up over a long session', () => {
+  it('starts the backoff again after the server answers, so errors never add up over a long session', () => {
     const r = new ListenRetry();
     r.attemptFor('a');
     for (let day = 0; day < 10; day++) {
       expect(r.failed()).toBe(1000); // an occasional error
-      r.succeeded();                 // then the listen works again
+      r.answered(true);              // then the server answers again
     }
+  });
+
+  it('keeps backing off, and stops, when only the cache answers before each refusal', () => {
+    const r = new ListenRetry();
+    r.attemptFor('a');
+    const delays: (number | null)[] = [];
+    for (let i = 0; i <= MAX_LISTEN_RETRIES; i++) {
+      r.answered(false);       // the cached groups show first…
+      delays.push(r.failed()); // …then the server refuses the listen
+      r.attemptFor('a');
+    }
+    expect(delays).toEqual([1000, 2000, 4000, 8000, 16000, null]);
   });
 
   it('starts again for a new account, even after the old one failed', () => {
