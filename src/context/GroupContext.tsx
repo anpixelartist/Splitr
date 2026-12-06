@@ -3,10 +3,11 @@ import { db, isFirebaseConfigured } from '../firebase/config';
 import {
   collection, query, where, onSnapshot, doc, getDoc, getDocs,
   setDoc, updateDoc, deleteDoc, arrayUnion, writeBatch, runTransaction, deleteField, FieldPath, serverTimestamp, increment, Timestamp,
-  type DocumentReference, type QuerySnapshot,
+  type DocumentReference,
 } from 'firebase/firestore';
 import type { Group, GroupActivity, Expense, SettlementRecord, PaymentStatus } from '../types';
 import { useAuth } from './AuthContext';
+import { useLoadingScreen } from '../components/LoadingScreen';
 import { useToast } from './ToastContext';
 import { calculateBalances, isSettled, validateExpense } from '../lib/settlement';
 import { applyClaims, resolveId, groupPeople } from '../lib/claims';
@@ -100,6 +101,9 @@ const byNewest = (a: { createdAt: string }, b: { createdAt: string }) =>
 // 6 chars from a 31-symbol alphabet without look-alikes (0/O, 1/I/L) ≈ 887M codes.
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 6;
+
+// How long the first load waits for the server before showing what it has
+const GROUPS_WAIT_MS = 15_000;
 
 const randomGroupCode = () => {
   const bytes = new Uint8Array(CODE_LENGTH);
@@ -200,7 +204,7 @@ export const useGroup = () => useContext(GroupContext);
 // ─── Provider ────────────────────────────────────────────────────────────────
 
 export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, userName, hasDefaultName, updateUserName, upiId, upiIdChangedAt } = useAuth();
+  const { user, userName, hasDefaultName, updateUserName, upiId, upiIdChangedAt, accountSwitch } = useAuth();
   const { showToast } = useToast();
   const uid = user?.uid;
 
@@ -252,11 +256,10 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   // ── Listen for user's groups ──────────────────────────────────────────────
-  // Loading lasts until the server has answered for this account (or we're
-  // offline): on a phone that never saw this account, the local cache answers
-  // first with nothing, which isn't "no groups". Right after switching
-  // accounts the first request can be refused while Firestore catches up with
-  // the new sign-in, so a failed listen is retried (1 s, 2 s, 4 s…).
+  // Right after switching accounts the first listen can be refused while
+  // Firestore catches up with the new sign-in: retry it (1 s, 2 s, 4 s…)
+  // instead of leaving Home empty until a restart. groupsFromServer says the
+  // server has answered for this account (AccountSwitchScene waits for it).
   const [groupsFromServer, setGroupsFromServer] = useState(false);
   const [groupsRetry, setGroupsRetry] = useState(0);
   const groupsUidRef = useRef<string | null>(null);
@@ -282,41 +285,55 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (!isFirebaseConfigured) return;
 
-    const apply = (snapshot: QuerySnapshot) => {
-      const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
-      setGroups(data);
-      groupsRef.current = data;
-      lsSave(groupsLsKey(uid), data);
-    };
+    // Until the server has answered once, there's nothing to show yet: say so
+    // (the loader) instead of showing "No groups yet" and then the groups
+    // popping in. Offline, or if the server takes too long, stop waiting.
+    let waiting = groupsRef.current.length === 0;
+    const stopWaiting = () => { waiting = false; setLoading(false); };
+    const giveUp = setTimeout(stopWaiting, GROUPS_WAIT_MS);
+    const onOffline = () => { if (waiting) stopWaiting(); };
+    window.addEventListener('offline', onOffline);
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    // Never wait forever (a slow or captive network)
-    const giveUp = setTimeout(() => setLoading(false), 15_000);
+
     const q = query(collection(db, 'groups'), where('members', 'array-contains', uid));
     const unsub = onSnapshot(
       q,
+      // Metadata changes too, so the server's first answer arrives even when
+      // it only confirms what the cache said (e.g. "no groups at all")
       { includeMetadataChanges: true },
       (snapshot) => {
-        if (snapshot.metadata.fromCache) {
-          // The cache answers first: show what it has. Empty just means "not
-          // synced yet", unless we're offline, when it's all there is.
-          if (!snapshot.empty) { apply(snapshot); setLoading(false); }
-          if (!navigator.onLine) setLoading(false);
+        // An empty answer from the local cache just means "not synced yet":
+        // keep the localStorage seed and keep waiting, unless offline.
+        if (snapshot.empty && snapshot.metadata.fromCache) {
+          if (waiting && !navigator.onLine) stopWaiting();
           return;
         }
-        // The server's answer is the truth, an empty list included
-        apply(snapshot);
-        setLoading(false);
-        setGroupsFromServer(true);
-        clearTimeout(giveUp);
+        if (!snapshot.metadata.fromCache) setGroupsFromServer(true);
+        // Nothing changed but the metadata, and we're not waiting on it
+        if (!waiting && snapshot.docChanges().length === 0) return;
+        const data = snapshot.docs.map(d => readGroup(d.data({ serverTimestamps: 'estimate' }), d.id));
+        setGroups(data);
+        groupsRef.current = data;
+        lsSave(groupsLsKey(uid), data);
+        stopWaiting();
       },
       (err) => {
         console.error('[Splitr] groups listener failed', err);
         if (attempt < 5) retryTimer = setTimeout(() => setGroupsRetry(attempt + 1), 1000 * 2 ** attempt);
-        else setLoading(false);
+        else stopWaiting();
       },
     );
-    return () => { clearTimeout(retryTimer); clearTimeout(giveUp); unsub(); };
+    return () => {
+      unsub();
+      clearTimeout(giveUp);
+      clearTimeout(retryTimer);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [uid, groupsRetry]);
+
+  // The first load on this device (nothing saved yet) shows the app's loader,
+  // except while AccountSwitchScene is telling that story itself
+  useLoadingScreen(!!uid && loading && groups.length === 0 && !accountSwitch, 'Loading your groups');
 
   // ── Listen for the current group doc ──────────────────────────────────────
   useEffect(() => {
